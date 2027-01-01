@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -21,6 +22,7 @@
 #include "grrlib.h"
 #include "podrace.h"
 #include "podrace_resident_bin.h"
+#include "podrace_codes_bin.h"
 #include "shared.h"
 
 #define ROOT "sd:/podrace/replays"
@@ -28,6 +30,7 @@
 
 extern u32 __SYS_GetRTC(u32 *gctime);
 extern FATFS *devices[2];
+extern u32 Shutdown;
 
 /** What the screen says, redrawn whole each time. **/
 #define LINES 14
@@ -66,6 +69,432 @@ void PodraceRefuse(const char *why)
 	say(BLACK, "Returning to the Homebrew Channel in 10 seconds.");
 	sleep(10);
 	ExitToLoader(1);
+}
+
+/** What the player chooses before the game starts: Gecko codes, and how the app itself runs. **/
+#define MAX_CODES 32
+#define MAX_WORDS 4096
+// What the game has room for below its own code, less the jumps the kernel puts there after the
+// codes (kernel/Patch.c, "Possible Code Size").
+#define GCT_LIMIT 4096
+#define FOLDER "sd:/podrace"
+#define SETTINGS FOLDER "/wii.ini"
+#define OWN_CODES FOLDER "/codes.ini"
+#define GCT "/podrace/wii.gct"
+
+typedef struct
+{
+	char name[40], creator[24], note[72];
+	u16 first, words; // In code_words
+	bool on, bad;
+} Code;
+static Code codes[MAX_CODES];
+static u32 code_words[MAX_WORDS];
+static int code_count, word_count;
+static bool own_codes;
+static bool log_on = true, direct_on = true;
+// For the recording: a codes.ini with only the codes that are on, as Podrace writes one for a run.
+static char *codes_text;
+static u32 codes_bytes;
+
+static char *trimmed(char *s)
+{
+	char *end;
+	while (*s == ' ' || *s == '\t' || *s == '\r')
+		s++;
+	end = s + strlen(s);
+	while (end > s && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r'))
+		*--end = 0;
+	return s;
+}
+
+static bool hex_word(const char *s, u32 *out)
+{
+	u32 value = 0;
+	int i;
+	for (i = 0; i < 8; i++)
+	{
+		char c = s[i];
+		u32 digit;
+		if (c >= '0' && c <= '9')
+			digit = c - '0';
+		else if (c >= 'a' && c <= 'f')
+			digit = c - 'a' + 10;
+		else if (c >= 'A' && c <= 'F')
+			digit = c - 'A' + 10;
+		else
+			return false;
+		value = value << 4 | digit;
+	}
+	*out = value;
+	return true;
+}
+
+static void copy_text(char *to, size_t size, const char *from)
+{
+	strncpy(to, from, size - 1);
+	to[size - 1] = 0;
+}
+
+// A codes.ini as Dolphin and Podrace keep one (Launcher/podrace/src/codes.rs, parse). Every code
+// starts off.
+static void parse_codes(const char *text, u32 size)
+{
+	Code *code = NULL;
+	bool sections = false, gecko;
+	u32 at = 0, i;
+
+	code_count = word_count = 0;
+	for (i = 0; i < size; i++)
+		if (text[i] == '[' && (i == 0 || text[i - 1] == '\n'))
+			sections = true;
+	gecko = !sections;
+	while (at < size)
+	{
+		char buffer[160], *line, *open, *close;
+		u32 length = 0;
+		while (at < size && text[at] != '\n')
+		{
+			if (length < sizeof(buffer) - 1)
+				buffer[length++] = text[at];
+			at++;
+		}
+		at++;
+		buffer[length] = 0;
+		line = trimmed(buffer);
+		if (!line[0] || line[0] == '#')
+			continue;
+		if (line[0] == '[')
+		{
+			gecko = !strcasecmp(line, "[Gecko]");
+			code = NULL;
+			continue;
+		}
+		if (!gecko)
+			continue;
+		if (line[0] == '$')
+		{
+			code = NULL;
+			if (code_count == MAX_CODES)
+				continue;
+			code = &codes[code_count++];
+			memset(code, 0, sizeof(*code));
+			code->first = word_count;
+			open = strchr(line, '[');
+			if (open)
+			{
+				*open++ = 0;
+				close = strchr(open, ']');
+				if (close)
+					*close = 0;
+				copy_text(code->creator, sizeof(code->creator), trimmed(open));
+			}
+			// A longer name would not be the same code's in the recording.
+			if (strlen(trimmed(line + 1)) >= sizeof(code->name))
+				code->bad = true;
+			copy_text(code->name, sizeof(code->name), trimmed(line + 1));
+		}
+		else if (!code)
+			continue;
+		else if (line[0] == '*')
+		{
+			if (!code->note[0])
+				copy_text(code->note, sizeof(code->note), trimmed(line + 1));
+		}
+		else
+		{
+			u32 a, b;
+			if (strlen(line) != 17 || line[8] != ' ' || !hex_word(line, &a) || !hex_word(line + 9, &b) ||
+				word_count + 2 > MAX_WORDS)
+			{
+				code->bad = true;
+				continue;
+			}
+			code_words[word_count++] = a;
+			code_words[word_count++] = b;
+			code->words += 2;
+		}
+	}
+	for (i = 0; i < (u32)code_count; i++)
+		if (!codes[i].words || !codes[i].name[0])
+			codes[i].bad = true;
+}
+
+// A whole small file from the SD card, with a 0 after it. NULL if it is not there.
+static char *read_file(const char *path, u32 most, u32 *size)
+{
+	FIL file;
+	UINT got = 0;
+	char *text;
+
+	if (f_open_char(&file, path, FA_READ | FA_OPEN_EXISTING) != FR_OK)
+		return NULL;
+	*size = f_size(&file) > most ? most : (u32)f_size(&file);
+	text = (char*)malloc(*size + 1);
+	if (text && f_read(&file, text, *size, &got) != FR_OK)
+		got = 0;
+	f_close(&file);
+	if (!text)
+		return NULL;
+	*size = got;
+	text[got] = 0;
+	return text;
+}
+
+static bool write_file(const char *path, const void *data, u32 size)
+{
+	FIL file;
+	UINT wrote = 0;
+	bool ok;
+
+	if (f_open_char(&file, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK)
+		return false;
+	ok = f_write(&file, data, size, &wrote) == FR_OK && wrote == size;
+	return f_close(&file) == FR_OK && ok;
+}
+
+static u32 gct_bytes(void)
+{
+	u32 bytes = 16;
+	int i;
+	for (i = 0; i < code_count; i++)
+		if (codes[i].on)
+			bytes += codes[i].words * 4u;
+	return bytes;
+}
+
+static void settings_text(char *out, size_t size)
+{
+	int i, at;
+	at = snprintf(out, size, "# Podrace for Wii: what its menu was left at.\nlog=%d\ndirect=%d\n", log_on, direct_on);
+	for (i = 0; i < code_count && at < (int)size; i++)
+		if (codes[i].on)
+			at += snprintf(out + at, size - at, "code=%s\n", codes[i].name);
+}
+
+static void load_settings(void)
+{
+	u32 size, at = 0;
+	char *text = read_file(SETTINGS, 4096, &size);
+	int i;
+
+	if (!text)
+		return;
+	while (at < size)
+	{
+		char *line = text + at, *end = strchr(line, '\n');
+		at = end ? (u32)(end - text) + 1 : size;
+		if (end)
+			*end = 0;
+		line = trimmed(line);
+		if (!strncmp(line, "log=", 4))
+			log_on = line[4] != '0';
+		else if (!strncmp(line, "direct=", 7))
+			direct_on = line[7] != '0';
+		else if (!strncmp(line, "code=", 5))
+			for (i = 0; i < code_count; i++)
+				if (!codes[i].bad && !strcmp(codes[i].name, line + 5) && gct_bytes() + codes[i].words * 4u <= GCT_LIMIT)
+					codes[i].on = true;
+	}
+	free(text);
+}
+
+// The codes that are on, for the game (a .gct file, which the kernel loads) and for the recording.
+// False if the file can't be written.
+static bool use_codes(void)
+{
+	u32 *gct, bytes = gct_bytes(), at = 0, size = 64;
+	int i, j;
+	bool ok;
+
+	ncfg->Config &= ~(NIN_CFG_CHEATS | NIN_CFG_CHEAT_PATH);
+	if (bytes == 16)
+		return true;
+	gct = (u32*)malloc(bytes);
+	for (i = 0; i < code_count; i++)
+		if (codes[i].on)
+			size += 96 + codes[i].words * 9u + sizeof(codes[i].name);
+	codes_text = (char*)malloc(size);
+	if (!gct || !codes_text)
+		return false;
+	gct[at++] = 0x00d0c0de;
+	gct[at++] = 0x00d0c0de;
+	codes_bytes = snprintf(codes_text, size, "[Gecko]\n");
+	for (i = 0; i < code_count; i++)
+	{
+		const Code *code = &codes[i];
+		if (!code->on)
+			continue;
+		codes_bytes += snprintf(codes_text + codes_bytes, size - codes_bytes, code->creator[0] ? "$%s [%s]\n" : "$%s\n",
+			code->name, code->creator);
+		for (j = 0; j < code->words; j += 2)
+		{
+			gct[at++] = code_words[code->first + j];
+			gct[at++] = code_words[code->first + j + 1];
+			codes_bytes += snprintf(codes_text + codes_bytes, size - codes_bytes, "%08X %08X\n",
+				(unsigned)code_words[code->first + j], (unsigned)code_words[code->first + j + 1]);
+		}
+	}
+	codes_bytes += snprintf(codes_text + codes_bytes, size - codes_bytes, "[Gecko_Enabled]\n");
+	for (i = 0; i < code_count; i++)
+		if (codes[i].on)
+			codes_bytes += snprintf(codes_text + codes_bytes, size - codes_bytes, "$%s\n", codes[i].name);
+	gct[at++] = 0xf0000000;
+	gct[at++] = 0;
+	ok = write_file("sd:" GCT, gct, bytes);
+	free(gct);
+	if (!ok)
+		return false;
+	ncfg->Config |= NIN_CFG_CHEATS | NIN_CFG_CHEAT_PATH;
+	strcpy(ncfg->CheatPath, GCT);
+	return true;
+}
+
+static void draw_menu(int at, const char *said)
+{
+	int i, y = MENU_POS_Y + 20 * 2, on = 0;
+	const char *note = "";
+
+	for (i = 0; i < code_count; i++)
+		on += codes[i].on;
+	ClearScreen();
+	PrintFormat(DEFAULT_SIZE, BLACK, MENU_POS_X, MENU_POS_Y,
+		"Podrace for Wii, recorder %u  -  experimental console recording", RECORDER);
+	PrintFormat(DEFAULT_SIZE, at == 0 ? BLUE : BLACK, MENU_POS_X, y, "%s Start the game", at == 0 ? ">" : " ");
+	y += 30;
+	PrintFormat(DEFAULT_SIZE, GRAY, MENU_POS_X, y, "  Codes%s. They change the game; a recording says which were on.",
+		own_codes ? " from podrace/codes.ini" : "");
+	y += 20;
+	for (i = 0; i < code_count; i++, y += 20)
+	{
+		const Code *code = &codes[i];
+		bool here = at == 1 + i;
+		PrintFormat(DEFAULT_SIZE, here ? BLUE : code->bad ? GRAY : BLACK, MENU_POS_X, y, "%s [%s] %s", here ? ">" : " ",
+			code->bad ? "?" : code->on ? "x" : " ", code->name);
+		if (here)
+			note = code->bad ? "This code can't be read." : code->note;
+	}
+	if (!code_count)
+	{
+		PrintFormat(DEFAULT_SIZE, GRAY, MENU_POS_X, y, "    None.");
+		y += 20;
+	}
+	y += 10;
+	PrintFormat(DEFAULT_SIZE, GRAY, MENU_POS_X, y, "  Settings");
+	y += 20;
+	PrintFormat(DEFAULT_SIZE, at == 1 + code_count ? BLUE : BLACK, MENU_POS_X, y, "%s Disc reads: %s",
+		at == 1 + code_count ? ">" : " ", direct_on ? "straight to the game" : "through Nintendont");
+	if (at == 1 + code_count)
+		note = direct_on ? "As a GameCube's drive does it, so loads take as long."
+		                 : "Nintendont's own way. Loads take some 5% longer than on a GameCube.";
+	y += 20;
+	PrintFormat(DEFAULT_SIZE, at == 2 + code_count ? BLUE : BLACK, MENU_POS_X, y, "%s Log for troubleshooting: %s",
+		at == 2 + code_count ? ">" : " ", log_on ? "on" : "off");
+	if (at == 2 + code_count)
+		note = "ndebug.log on the SD card. The game starts and resets a little slower with it.";
+	y += 30;
+	PrintFormat(DEFAULT_SIZE, said ? MAROON : GRAY, MENU_POS_X, y, "%s", said ? said : note);
+	y += 30;
+	PrintFormat(DEFAULT_SIZE, BLACK, MENU_POS_X, y, "Up/Down: choose   A: change   Start: start the game   B: leave");
+	if (on)
+	{
+		y += 20;
+		PrintFormat(DEFAULT_SIZE, BLACK, MENU_POS_X, y, "%d code%s on, %u of %u bytes.", on, on == 1 ? "" : "s",
+			(unsigned)gct_bytes(), GCT_LIMIT);
+	}
+	GRRLIB_Render();
+	ClearScreen();
+}
+
+void PodraceMenu(void)
+{
+	char before[4096], after[4096];
+	u32 size = 0;
+	char *own;
+	int at = 0, rows, i;
+	bool redraw = true, start = false;
+	const char *said = NULL;
+
+	if (!devices[DEV_SD])
+		return; // PodracePrepare says so.
+	f_mkdir_char(FOLDER);
+	own = read_file(OWN_CODES, 256 << 10, &size);
+	own_codes = own != NULL;
+	if (own)
+		parse_codes(own, size);
+	else
+		parse_codes((const char*)podrace_codes_bin, podrace_codes_bin_size);
+	free(own);
+	load_settings();
+	settings_text(before, sizeof(before));
+	rows = 3 + code_count;
+
+	// The button that started the app is still down.
+	for (i = 0; i < 120; i++)
+	{
+		VIDEO_WaitVSync();
+		FPAD_Update();
+		if (i >= 10 && !FPAD_OK(true) && !FPAD_Start(true) && !FPAD_Cancel(true))
+			break;
+		if (i == 0)
+			draw_menu(at, NULL);
+	}
+	while (!start)
+	{
+		bool ok, begin, leave, up, down;
+		VIDEO_WaitVSync();
+		FPAD_Update();
+		if (Shutdown)
+			LoaderShutdown();
+		begin = FPAD_Start(false);
+		ok = !begin && FPAD_OK(false);
+		leave = !begin && !ok && FPAD_Cancel(false);
+		down = !begin && !ok && !leave && FPAD_Down(false);
+		up = !begin && !ok && !leave && !down && FPAD_Up(false);
+		if (begin || (ok && at == 0))
+			start = true;
+		else if (leave)
+			ExitToLoader(0);
+		else if (ok && at <= code_count)
+		{
+			Code *code = &codes[at - 1];
+			said = NULL;
+			if (code->bad)
+				said = "This code can't be read, so it stays off.";
+			else if (!code->on && gct_bytes() + code->words * 4u > GCT_LIMIT)
+				said = "The game has no room for this code with the others that are on.";
+			else
+				code->on = !code->on;
+		}
+		else if (ok && at == 1 + code_count)
+			direct_on = !direct_on;
+		else if (ok)
+			log_on = !log_on;
+		else if (down)
+			at = (at + 1) % rows;
+		else if (up)
+			at = (at + rows - 1) % rows;
+		if (ok || up || down)
+			redraw = true;
+		if (up || down)
+			said = NULL;
+		if (redraw)
+			draw_menu(at, said);
+		redraw = false;
+	}
+
+	settings_text(after, sizeof(after));
+	if (strcmp(before, after) && !write_file(SETTINGS, after, strlen(after)))
+		PodraceRefuse("Can't keep the menu's choices on the SD card. Is it locked?");
+	if (log_on)
+		ncfg->Config |= NIN_CFG_LOG;
+	else
+		ncfg->Config &= ~NIN_CFG_LOG;
+	if (!use_codes())
+		PodraceRefuse("Can't write the codes to the SD card. Is it locked?");
+	FlushDevices();
+	count = 0;
+	show();
 }
 
 /** The saves on the memory card in slot A, as podrace.dol packs them. **/
@@ -294,7 +723,7 @@ void PodracePrepare(const u8 *disc)
 	FIL file;
 	UINT wrote;
 	u32 run = 0, bias = 0, rtc = 0, frames_60, free_mb, save_bytes = 0, i, first;
-	u16 card_mbits = 0, save_sectors = 0;
+	u16 card_mbits = 0, save_sectors = 0, code_sectors = (u16)((codes_bytes + 511u) / 512u);
 	u8 *saves = NULL;
 	char month[48], stamp[24], path[96];
 	time_t now;
@@ -339,7 +768,7 @@ void PodracePrepare(const u8 *disc)
 
 	++run;
 	snprintf(path, sizeof(path), "%s/%s_%06u.podrace", month, stamp, (unsigned)run);
-	first = 1 + save_sectors;
+	first = 1 + save_sectors + code_sectors;
 	sector = (Header*)memalign(32, 512);
 	ok = opened = sector && sd_ok(f_open_char(&file, path, FA_WRITE | FA_CREATE_NEW));
 	for (i = 0; i < first && ok; i++)
@@ -360,15 +789,23 @@ void PodracePrepare(const u8 *disc)
 			sector->card_mbits = card_mbits;
 			sector->save_sectors = save_sectors;
 			sector->save_bytes = save_bytes;
-			sector->card_flags = CARD_FLAG_PROBED | FAST_PADS | WII_MODE;
+			sector->card_flags = CARD_FLAG_PROBED | FAST_PADS | WII_MODE | (direct_on ? 0 : SLOW_READS);
 			sector->frames_60 = frames_60;
 			sector->recorder = RECORDER;
+			sector->code_sectors = code_sectors;
+			sector->code_bytes = codes_bytes;
 		}
-		else
+		else if (i <= save_sectors)
 		{
 			u32 off = (i - 1) * 512u;
 			u32 left = off < save_bytes ? save_bytes - off : 0;
 			memcpy(sector, saves + off, left > 512u ? 512u : left);
+		}
+		else
+		{
+			u32 off = (i - 1 - save_sectors) * 512u;
+			u32 left = off < codes_bytes ? codes_bytes - off : 0;
+			memcpy(sector, codes_text + off, left > 512u ? 512u : left);
 		}
 		ok = sd_ok(f_write(&file, sector, 512, &wrote)) && wrote == 512;
 	}
@@ -388,6 +825,7 @@ void PodracePrepare(const u8 *disc)
 	setup->started = (u32)now;
 	setup->first = first;
 	setup->limit = SECTORS - first;
+	setup->options = direct_on ? PODRACE_DIRECT : 0;
 	strncpy(setup->path, path + 3, sizeof(setup->path) - 1);  // From the card's root, for the kernel
 	state->run = run;
 	state->started = (u32)now;

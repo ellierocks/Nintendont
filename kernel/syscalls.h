@@ -19,6 +19,10 @@ s32 syscall_05( s32 ThreadID );
 #define thread_yield() syscall_03()
 u32 syscall_03(void);
 
+// Podrace: thread_yield above is thread_get_id's call. This is the real one.
+#define thread_yield_now() syscall_07()
+void syscall_07(void);
+
 #define thread_set_priority(a,b) syscall_09(a,b)
 int syscall_09( int ThreadID, int prio);
 

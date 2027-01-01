@@ -8,7 +8,14 @@ CFLAGS = -mcpu=750 -meabi -msoft-float -msdata=none -O2 -std=gnu11 -Wall -Wextra
 	-ffreestanding -fno-jump-tables
 TARGET = ../loader/data/podrace_resident.bin
 
-all: $(TARGET)
+CODES = ../loader/data/podrace_codes.bin
+
+all: $(TARGET) $(CODES)
+
+# The Gecko codes the menu offers, from Podrace's Launcher/podrace/assets/codes.ini.
+$(CODES): codes.ini
+	@echo " COPY        $@"
+	@cp $< $@
 
 resident.elf: resident.c resident.ld shared.h journal.h
 	@echo " COMPILE     $<"
@@ -19,4 +26,4 @@ $(TARGET): resident.elf
 	@$(OBJCOPY) -O binary $< $@
 
 clean:
-	-$(RM) resident.elf $(TARGET)
+	-$(RM) resident.elf $(TARGET) $(CODES)

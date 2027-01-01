@@ -137,6 +137,52 @@ void RealDI_Update()
 	}
 }
 
+// Podrace: ReadRealDisc is run by the read thread, which the main loop wakes with a message, and it
+// reads into the kernel's memory for a copy to the game's. With the waits between the two threads
+// that cost some 0.7 ms a read, and loads came out slower than from a GameCube. Here the main loop
+// tells the drive itself, and the drive writes to the game's memory as it does on a GameCube.
+static bool DirectBusy;
+bool RealDI_DirectStart(u32 Buffer, u32 Offset, u32 Length)
+{
+	extern u64 ISOShift64;
+	if (RealDiscCMD != DIP_CMD_NORMAL || ISOShift64 != 0 || WaitForWrite || WaitForRead || DirectBusy)
+		return false;
+	// The drive needs whole cache lines. The lowest memory and the apploader's are patched as they load.
+	if ((Buffer & 31) || (Length & 31) || Length == 0 || Buffer < 0x4000 || Buffer == 0x01200000 ||
+		Length > 0x01800000 || Buffer > 0x01800000 - Length)
+		return false;
+	if (read32(DIP_CONTROL) & 1)
+		return false;
+	sync_before_read((void*)Buffer, Length); // What the kernel reads of it later must be the new data.
+	write32(DIP_STATUS, 0x54); //mask and clear interrupts
+	write32(DIP_CMD_0, DIP_CMD_NORMAL << 24);
+	write32(DIP_CMD_1, Offset >> 2);
+	write32(DIP_CMD_2, Length);
+	write32(DIP_DMA_ADR, Buffer);
+	write32(DIP_DMA_LEN, Length);
+	PodraceReadStarted();
+	write32(DIP_CONTROL, 3);
+	DirectBusy = true;
+	return true;
+}
+
+bool RealDI_DirectBusy(void)
+{
+	return DirectBusy;
+}
+
+bool RealDI_DirectDone(void)
+{
+	if (read32(DIP_CONTROL) & 1)
+		return false;
+	PodraceDriveDone();
+	if (read32(DIP_STATUS) & 4)
+		RealDiscError = 1;
+	write32(DIP_STATUS, 0x54); //mask and clear interrupts
+	DirectBusy = false;
+	return true;
+}
+
 static u32 switch_stat = 0;
 bool RealDI_NewDisc()
 {

@@ -92,7 +92,7 @@ static Code codes[MAX_CODES];
 static u32 code_words[MAX_WORDS];
 static int code_count, word_count;
 static bool own_codes;
-static bool log_on = true, direct_on = true;
+static bool log_on = true, direct_on = true, early_on;
 // For the recording: a codes.ini with only the codes that are on, as Podrace writes one for a run.
 static char *codes_text;
 static u32 codes_bytes;
@@ -266,7 +266,8 @@ static u32 gct_bytes(void)
 static void settings_text(char *out, size_t size)
 {
 	int i, at;
-	at = snprintf(out, size, "# Podrace for Wii: what its menu was left at.\nlog=%d\ndirect=%d\n", log_on, direct_on);
+	at = snprintf(out, size, "# Podrace for Wii: what its menu was left at.\nlog=%d\ndirect=%d\nearly=%d\n", log_on,
+		direct_on, early_on);
 	for (i = 0; i < code_count && at < (int)size; i++)
 		if (codes[i].on)
 			at += snprintf(out + at, size - at, "code=%s\n", codes[i].name);
@@ -291,6 +292,8 @@ static void load_settings(void)
 			log_on = line[4] != '0';
 		else if (!strncmp(line, "direct=", 7))
 			direct_on = line[7] != '0';
+		else if (!strncmp(line, "early=", 6))
+			early_on = line[6] != '0';
 		else if (!strncmp(line, "code=", 5))
 			for (i = 0; i < code_count; i++)
 				if (!codes[i].bad && !strcmp(codes[i].name, line + 5) && gct_bytes() + codes[i].words * 4u <= GCT_LIMIT)
@@ -382,15 +385,21 @@ static void draw_menu(int at, const char *said)
 	y += 10;
 	PrintFormat(DEFAULT_SIZE, GRAY, MENU_POS_X, y, "  Settings");
 	y += 20;
-	PrintFormat(DEFAULT_SIZE, at == 1 + code_count ? BLUE : BLACK, MENU_POS_X, y, "%s Disc reads: %s",
-		at == 1 + code_count ? ">" : " ", direct_on ? "straight to the game" : "through Nintendont");
+	PrintFormat(DEFAULT_SIZE, at == 1 + code_count ? BLUE : BLACK, MENU_POS_X, y, "%s Input delay: %s",
+		at == 1 + code_count ? ">" : " ", early_on ? "lower" : "the game's own");
 	if (at == 1 + code_count)
+		note = early_on ? "Shows each frame as soon as it is drawn, as Podrace does. The picture may tear."
+		                : "The game waits for the screen before it shows a frame, up to a frame later.";
+	y += 20;
+	PrintFormat(DEFAULT_SIZE, at == 2 + code_count ? BLUE : BLACK, MENU_POS_X, y, "%s Disc reads: %s",
+		at == 2 + code_count ? ">" : " ", direct_on ? "straight to the game" : "through Nintendont");
+	if (at == 2 + code_count)
 		note = direct_on ? "As a GameCube's drive does it, so loads take as long."
 		                 : "Nintendont's own way. Loads take some 5% longer than on a GameCube.";
 	y += 20;
-	PrintFormat(DEFAULT_SIZE, at == 2 + code_count ? BLUE : BLACK, MENU_POS_X, y, "%s Log for troubleshooting: %s",
-		at == 2 + code_count ? ">" : " ", log_on ? "on" : "off");
-	if (at == 2 + code_count)
+	PrintFormat(DEFAULT_SIZE, at == 3 + code_count ? BLUE : BLACK, MENU_POS_X, y, "%s Log for troubleshooting: %s",
+		at == 3 + code_count ? ">" : " ", log_on ? "on" : "off");
+	if (at == 3 + code_count)
 		note = "ndebug.log on the SD card. The game starts and resets a little slower with it.";
 	y += 30;
 	PrintFormat(DEFAULT_SIZE, said ? MAROON : GRAY, MENU_POS_X, y, "%s", said ? said : note);
@@ -427,7 +436,7 @@ void PodraceMenu(void)
 	free(own);
 	load_settings();
 	settings_text(before, sizeof(before));
-	rows = 3 + code_count;
+	rows = 4 + code_count;
 
 	// The button that started the app is still down.
 	for (i = 0; i < 120; i++)
@@ -467,6 +476,8 @@ void PodraceMenu(void)
 				code->on = !code->on;
 		}
 		else if (ok && at == 1 + code_count)
+			early_on = !early_on;
+		else if (ok && at == 2 + code_count)
 			direct_on = !direct_on;
 		else if (ok)
 			log_on = !log_on;
@@ -789,7 +800,8 @@ void PodracePrepare(const u8 *disc)
 			sector->card_mbits = card_mbits;
 			sector->save_sectors = save_sectors;
 			sector->save_bytes = save_bytes;
-			sector->card_flags = CARD_FLAG_PROBED | FAST_PADS | WII_MODE | (direct_on ? 0 : SLOW_READS);
+			sector->card_flags = CARD_FLAG_PROBED | FAST_PADS | WII_MODE | (direct_on ? 0 : SLOW_READS) |
+				(early_on ? EARLY_COPY : 0);
 			sector->frames_60 = frames_60;
 			sector->recorder = RECORDER;
 			sector->code_sectors = code_sectors;
@@ -825,7 +837,7 @@ void PodracePrepare(const u8 *disc)
 	setup->started = (u32)now;
 	setup->first = first;
 	setup->limit = SECTORS - first;
-	setup->options = direct_on ? PODRACE_DIRECT : 0;
+	setup->options = (direct_on ? PODRACE_DIRECT : 0) | (early_on ? PODRACE_EARLY_COPY : 0);
 	strncpy(setup->path, path + 3, sizeof(setup->path) - 1);  // From the card's root, for the kernel
 	state->run = run;
 	state->started = (u32)now;

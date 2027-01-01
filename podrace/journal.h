@@ -16,7 +16,8 @@ enum
   FAST_PADS = 2,  // In card_flags too: controllers were sampled every millisecond.
   NO_MOVIE = 4,   // In a block's flags: the title screen's movie can't play.
   WII_MODE = 8,   // In card_flags: the game ran in Wii mode, from this Nintendont.
-  SLOW_READS = 16 // In card_flags, in Wii mode: disc reads went through Nintendont's read thread.
+  SLOW_READS = 16, // In card_flags, in Wii mode: disc reads went through Nintendont's read thread.
+  EARLY_COPY = 32  // In card_flags: the game showed each frame as soon as it was drawn, as in Podrace.
 };
 // Every time in a recording is in ticks of the GameCube's time base, 40500000 a second. In Wii mode
 // the time base runs at 60750000, a quarter of the faster bus, so what is read from it is scaled.

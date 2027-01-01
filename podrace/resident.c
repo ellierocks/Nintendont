@@ -10,6 +10,7 @@ typedef uint8_t u8;
 #define MEM(a) (*(volatile u32*)(a))
 #define CACHED 0x80000000u
 #define UNCACHED 0xc0000000u
+#define SETUP ((const volatile PodraceSetup*)(UNCACHED + PODRACE_SETUP))
 #define STATE ((PodraceState*)(CACHED + PODRACE_STATE))
 #define LINK ((const volatile PodraceLink*)(UNCACHED + PODRACE_LINK))
 #define RING ((Block*)(CACHED + PODRACE_RING))
@@ -322,6 +323,36 @@ static const Patch patches[] = {
     {0x8016b5fc, 0x3b240000, CALL | HOOK_COUNT_READ << 2},  // Last, for its result
 };
 
+// Podrace's V-sync move (Data/Sys/Orca/GL5E4F.patches there, and LSW1.md, "Input latency"). The game
+// waits for the screen's retrace before it copies a finished frame to the picture the screen shows.
+// With this it copies at once and waits afterwards, and only if no retrace has passed since its last
+// wait, so a frame that runs late is not held back. A press shows up to a frame sooner. On a real
+// screen the copy lands in the middle of a picture being shown, which can tear. All or none of it.
+static const Patch early_copy[] = {
+    {0x80036dec, 0x800d855c, 0x48000028},  // Skip the old wait
+    {0x80036df0, 0x2c000000, 0x7c09f800},  // wait: cmpw r9, r31 (no retrace since the last wait?)
+    {0x80036df4, 0x4182001c, 0x800d855c},
+    {0x80036df8, 0x812da9a8, 0x2c800000},
+    {0x80036dfc, 0x800da9ac, 0x4c461382},
+    {0x80036e00, 0x7c090000, 0x912d8524},
+    {0x80036e04, 0x40820010, 0x4c820020},  // bnelr: late, so no wait
+    {0x80036e08, 0x48135b11, 0x39290001},
+    {0x80036e0c, 0x48000008, 0x912d8524},
+    {0x80036e10, 0x48135b09, 0x48135b08},  // b VIWaitForRetrace
+    {0x80036e14, 0x38600001, 0x38600001},
+    {0x80036fe8, 0x816d8524, 0x83ed8524},
+    {0x80036ff8, 0x2c0b0000, 0x4bfffdf9},  // bl wait
+    {0x80036ffc, 0x40820018, 0x2c1f0000},
+    {0x80037000, 0x3c608003, 0x40820014},
+    {0x80037004, 0x386372f0, 0x3c608003},
+    {0x80037008, 0x48148c19, 0x386372f0},
+    {0x8003700c, 0x38000001, 0x48148c15},  // bl GXSetDrawSyncCallback
+    {0x80037010, 0x900d8524, 0x60000000},
+    {0x80037014, 0x80010014, 0x80010014},
+    {0x80037024, 0x4e800020, 0x4e800020},
+};
+#define EARLY_COPY_DONE 0x80u  // Its bit in PodraceState's patched
+
 static bool patch(const Patch* p, u32 stubs)
 {
   u32 addr = p->addr;
@@ -361,6 +392,19 @@ u32 boot(void)
   {
     timing = patch(&patches[i], stubs);
     done |= (u32)timing << i;
+  }
+  if (SETUP->options & PODRACE_EARLY_COPY)
+  {
+    const u32 count = sizeof(early_copy) / sizeof(early_copy[0]);
+    u32 same = 0;
+    for (u32 i = 0; i < count; i++)
+      same += MEM(early_copy[i].addr) == early_copy[i].original;
+    if (same == count)
+    {
+      for (u32 i = 0; i < count; i++)
+        patch(&early_copy[i], stubs);
+      done |= EARLY_COPY_DONE;
+    }
   }
   s->patched = done;
   publish(s);

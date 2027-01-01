@@ -3,6 +3,7 @@ name: Podrace for Wii
 on:
   push:
     branches: [podrace]
+    tags: ['wii-*']
   pull_request:
     branches: [podrace]
 
@@ -29,3 +30,30 @@ jobs:
           name: podrace-wii
           path: ${{ runner.temp }}/card
           if-no-files-found: error
+
+  # A tag wii-N, with N as the version in podrace/app/meta.xml, publishes the app. Podrace's packages
+  # take it from there (Tools/podrace/fetch-wii-app.sh in ellierocks/podrace).
+  release:
+    name: release
+    if: startsWith(github.ref, 'refs/tags/wii-')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: podrace-wii
+          path: card
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#wii-}
+          grep -q "<version>$version</version>" card/apps/podrace/meta.xml ||
+            { echo "::error::meta.xml's version is not $version."; exit 1; }
+          (cd card && zip -r -X ../podrace-wii.zip apps)
+          sha256sum podrace-wii.zip | tee -a "$GITHUB_STEP_SUMMARY"
+          gh release create "$GITHUB_REF_NAME" podrace-wii.zip -R "$GITHUB_REPOSITORY" --title "Podrace for Wii $version" \
+            --notes "Unzip onto an SD card, so that it has apps/podrace. Podrace puts it there for you: Replays, Record on a Wii."

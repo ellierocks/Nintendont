@@ -66,9 +66,11 @@ up. A hold of half a millisecond or more is not waited out on the spot: the main
 turning until it is due.
 
 Reads over 100 ms apart are not one load's and are not held, unless the game's loader was busy all through the
-pause. Then the pause is the game working on what it has read, and the next read is held for half of it like any
-other, up to a pause of 1.5 seconds. The second recording showed the need: every piece of its loads matched
-`podrace.dol`'s but the Diner's longest, which was 10 frames in 172 too fast.
+pause. Then the pause is the game working on what it has read, up to a pause of 1.5 seconds, and the next read is
+held for half of its first 100 ms and a tenth of the rest. That share is measured, not reasoned: the Diner's longest
+piece has two such pauses that come to 593 ms. With none of them held it took 162 frames, with half of them held 180
+to 183, and `podrace.dol` on the same Wii takes 169 to 174. A likely reason, not a shown one: work that
+long is mostly moving data through memory, which the faster processor speeds up less than it does short work.
 
 What no hold can reach is the game's work before a piece's first read and after its last, and work it does while
 the drive is reading. The log says how much of the first two there is.
@@ -81,7 +83,7 @@ with the time reads were held, the time they went late and how much of that was 
 before and after the drive, and how long the main loop takes to go round. Then one for each stretch the game's
 loader was busy in, which is a piece in Podrace's load check:
 
-    Podrace: busy 2870 ms, 4 before its 1025 reads and 12 after: 2300 ms in the drive, 520 between, 250 held, pauses 610 300 90 20 3 2, the long ones 340 ms
+    Podrace: busy 2870 ms, 4 before its 1025 reads and 12 after: 2300 ms in the drive, 520 between, 250 held, pauses 610 300 90 20 3 2, the long ones 340 ms and the longest 210
 
 The six counts are the pauses between reads under 50 us, 200 us, 1 ms, 10 ms and 100 ms, and the longer ones. The
 kernel sees the loader start and stop up to a frame late. The test is `load-times.py verify` in

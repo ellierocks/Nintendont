@@ -20,7 +20,6 @@
 
 #define PODRACE_MAGIC 0x504f4452u  // PODR
 // PodraceSetup's options.
-#define PODRACE_DIRECT 1u  // The drive reads straight into the game's memory, as on a GameCube
 #define PODRACE_EARLY_COPY 2u  // The game shows a frame as soon as it is drawn (resident.c, early_copy)
 #define PODRACE_HOOKS 4
 

@@ -10,3 +10,6 @@ loader/data/kernel.zip
 nintendont/boot.dol
 fatfs/*.a
 codehandler/*.h
+# Podrace
+loader/loader.dol
+podrace/out/

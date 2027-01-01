@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<app version="1">
+	<name>Podrace</name>
+	<coder>Podrace, on Nintendont by FIX94 and crediar</coder>
+	<version>0.1</version>
+	<release_date>20261231000000</release_date>
+	<short_description>LEGO Star Wars, recorded</short_description>
+	<long_description>Starts the original USA LEGO Star Wars disc in Wii mode and records the run for Podrace, in podrace/replays on this SD card.
+
+Needs the disc in the drive and a GameCube controller. The game uses the memory card in slot A as usual.
+
+To end a recording, hold L+R+Z+Down until the bar at the top left fills, and wait for it to turn green before turning the console off.
+
+Experimental. Built on Nintendont: https://github.com/ellierocks/Nintendont</long_description>
+	<no_ios_reload/>
+	<ahb_access/>
+</app>

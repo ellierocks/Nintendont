@@ -38,6 +38,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "codehandler.h"
 #include "codehandleronly.h"
 #include "ff_utf8.h"
+#include "Podrace.h"
 
 //#define DEBUG_DSP  // Very slow!! Replace with raw dumps?
 
@@ -4775,15 +4776,17 @@ void PatchGame()
 	sync_after_write((void*)0x131C0040, 0x20);
 	/* Secure Low Mem */
 	Patch31A0();
+	/* Podrace: the recorder starts with the game */
+	u32 Entry = PodraceEntry(GameEntry);
 	write32( FLUSH_LEN, FullLength >> 5 );
 	u32 Command2 = DOLMinOff;
 	// ToDo.  HACK: Why doesn't Nightfire Deep Descent level like this??
 	if ((TITLE_ID) != 0x474f37)  // 007 Nightfire
 		Command2 |= 0x80000000;
 	write32( FLUSH_ADDR, Command2 );
-	dbgprintf("Jumping to 0x%08X\n", GameEntry);
+	dbgprintf("Jumping to 0x%08X\n", Entry);
 	sync_after_write((void*)0x1000, 0x2000); //low patches
-	write32( RESET_STATUS, GameEntry );
+	write32( RESET_STATUS, Entry );
 	sync_after_write((void*)RESET_STATUS, 0x20);
 	// single rel patch required for some games
 	NeedRelPatches = GameRelTimerPatches();

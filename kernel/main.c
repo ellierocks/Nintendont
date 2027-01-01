@@ -42,6 +42,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "usbstorage.h"
 #include "SDI.h"
 #include "ff_utf8.h"
+#include "Podrace.h"
 
 //#define USE_OSREPORTDM 1
 
@@ -256,6 +257,7 @@ int _main( int argc, char *argv[] )
 	StreamInit();
 
 	PatchInit();
+	PodraceInit();
 
 	SOCKInit();
 //Tell PPC side we are ready!
@@ -452,6 +454,7 @@ int _main( int argc, char *argv[] )
 		}
 		StreamUpdateRegisters();
 		CheckOSReport();
+		PodraceUpdate();
 		if(GCNCard_CheckChanges())
 		{
 			Now = read32(HW_TIMER);
@@ -534,6 +537,7 @@ int _main( int argc, char *argv[] )
 		#endif
 		cc_ahbMemFlush(1);
 	}
+	PodraceClose();
 	HIDClose();
 	IOS_Close(DI_Handle); //close game
 	thread_cancel(DI_Thread, 0);

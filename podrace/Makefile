@@ -17,7 +17,7 @@ $(CODES): codes.ini
 	@echo " COPY        $@"
 	@cp $< $@
 
-resident.elf: resident.c resident.ld shared.h journal.h
+resident.elf: resident.c resident.ld shared.h journal.h load-test.h
 	@echo " COMPILE     $<"
 	@$(CC) $(CFLAGS) -nostdlib -Wl,-T,resident.ld resident.c -lgcc -o $@
 

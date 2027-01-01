@@ -24,6 +24,7 @@ extern bool DI_IRQ;
 static FIL File;
 static u8 *Sector;
 static bool Prepared, Writing;
+static u32 TestStart, OverSince;
 static u32 Saved, Polled, Starts, Changes;
 
 // Loads. In Wii mode the processor is half as fast again as a GameCube's, so the game asks for its
@@ -35,11 +36,12 @@ static u32 Saved, Polled, Starts, Changes;
 #define TICKS_PER_MS 1898
 // Reads further apart than this are not one load's, unless the game's loader was busy all through
 // the pause: then the pause is the game working on what it read, up to LONG_GAP. What such a pause
-// has over LOAD_GAP is held for a tenth, not half: the third recording's Diner, with two of them
-// that came to 593 ms, was 10 frames in 172 too slow at half, and the second's as much too fast
-// with none of it held.
+// has over LOAD_GAP is held for a tenth (LONG_SHARE), not half (SHORT_SHARE), both in hundredths:
+// the third recording's Diner, with two of them that came to 593 ms, was 10 frames in 172 too slow
+// at half, and the second's as much too fast with none of it held.
 #define LOAD_GAP (100 * TICKS_PER_MS)
 #define LONG_GAP (1500 * TICKS_PER_MS)
+#define SHORT_SHARE 50
 #define LONG_SHARE 10
 #define SEEN_COST 152 // 80 us: DIUpdateRegisters' own wait, and half a turn of the main loop.
 #define POLL_COST 47 // 25 us: half the time between two looks at the drive.
@@ -51,6 +53,8 @@ static u32 Saved, Polled, Starts, Changes;
 #define MOST_HOLD (20 * TICKS_PER_MS) // Where it can't be: nothing else in the main loop runs meanwhile.
 #define HOT_GAP (2 * TICKS_PER_MS) // How long after a read the main loop goes on without its waits.
 
+// The shares in use. The load test changes them from pass to pass.
+static u32 ShortShare = SHORT_SHARE, LongShare = LONG_SHARE;
 static u32 ReadSeen, ReadStart, DriveEnd, ReadEnd, StartCost, EndCost, Debt;
 static bool Reading, ReadTimed, Stalled;
 // A read the main loop is holding back over its turns (PodraceHolding), from when and for how long.
@@ -113,7 +117,9 @@ void PodraceInit(void)
 		else
 			res = f_lseek(&File, f_size(&File));
 	}
-	dbgprintf("Podrace: run %u in %s, options %X\r\n", SETUP->run, SETUP->path, SETUP->options);
+	dbgprintf("Podrace: run %u in %s\r\n", SETUP->run, SETUP->path);
+	if (SETUP->test_starts)
+		dbgprintf("Podrace: load test of %u starts of the game\r\n", SETUP->test_starts);
 	if (res != FR_OK)
 	{
 		Fail("can't open the recording", res);
@@ -188,7 +194,7 @@ void PodraceReadSeen(void)
 		cost = seen + StartCost + EndCost;
 		gap = gap > seen ? gap - seen : 0;
 		// How much longer a GameCube would have taken to ask.
-		want = gap < LOAD_GAP ? gap / 2 : LOAD_GAP / 2 + (gap - LOAD_GAP) / LONG_SHARE;
+		want = gap < LOAD_GAP ? gap * ShortShare / 100 : LOAD_GAP / 100 * ShortShare + (gap - LOAD_GAP) * LongShare / 100;
 		if (InPiece)
 		{
 			Now.between += gap;
@@ -365,6 +371,14 @@ void PodraceUpdate(void)
 	}
 	sync_before_read((void*)PODRACE_STATE, sizeof(PodraceState));
 	Booted = STATE->booted != 0;
+	// Each start of the game in the load test has its pass's shares from its first read on.
+	i = STATE->boot / TEST_PARTS;
+	if (SETUP->test_starts && Booted && TestStart != STATE->boot + 1 && i < MOST_PASSES)
+	{
+		TestStart = STATE->boot + 1;
+		ShortShare = SETUP->test_shares[i][0];
+		LongShare = SETUP->test_shares[i][1];
+	}
 	// The game's loader starts or ends a stretch of work.
 	busy = STATE->busy != 0;
 	if (busy && !InPiece)
@@ -385,6 +399,9 @@ void PodraceUpdate(void)
 		Changes = STATE->patched;
 		Starts = STATE->boot + STATE->booted;
 		dbgprintf("Podrace: start %u of the game, changes made %02X\r\n", Starts, Changes);
+		if (SETUP->test_starts)
+			dbgprintf("Podrace: load test, start %u of %u, pass %u: short pauses held for %u in 100, long ones for %u\r\n",
+				Starts, SETUP->test_starts, STATE->boot / TEST_PARTS + 1, ShortShare, LongShare);
 		Stalled = true;
 	}
 	produced = STATE->produced;
@@ -435,6 +452,27 @@ static bool Save(void)
 	++Saved;
 	Tell(0);
 	return true;
+}
+
+const char *PodraceTestCard(void)
+{
+	// The memory card is asked for before PodraceInit.
+	sync_before_read((void*)PODRACE_SETUP, sizeof(PodraceSetup));
+	return SETUP->magic == PODRACE_MAGIC && SETUP->test_starts ? PODRACE_TEST_CARD : NULL;
+}
+
+bool PodraceTestOver(void)
+{
+	// Stopped, or the recording has failed, so the rest would be for nothing. STATE is as
+	// PodraceUpdate last read it.
+	if (!Prepared || !SETUP->test_starts || !(STATE->error || (STATE->stopped && (!Writing || Saved == STATE->produced))))
+	{
+		OverSince = 0;
+		return false;
+	}
+	if (!OverSince)
+		OverSince = read32(HW_TIMER) | 1;
+	return TimerDiffTicks(OverSince) > 5000 * TICKS_PER_MS;
 }
 
 void PodraceClose(void)

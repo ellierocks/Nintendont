@@ -9,6 +9,8 @@
  * was chosen. Needs the SD card and the controllers.
  */
 void PodraceMenu(void);
+// Where the load test keeps its blank memory card (NIN_CFG_MEMCARDEMU).
+const char *PodraceTestCard(void);
 
 /**
  * Get the recording ready: its file on the SD card, and the recorder for the game.

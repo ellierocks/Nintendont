@@ -16,7 +16,14 @@ enum
   FAST_PADS = 2,  // In card_flags too: controllers were sampled every millisecond.
   NO_MOVIE = 4,   // In a block's flags: the title screen's movie can't play.
   WII_MODE = 8,   // In card_flags: the game ran in Wii mode, from this Nintendont.
-  SLOW_READS = 16  // In card_flags, in Wii mode: disc reads went through Nintendont's read thread. Only the first builds could.
+  SLOW_READS = 16,  // In card_flags, in Wii mode: disc reads went through Nintendont's read thread. Only the first builds could.
+  // 32 is taken: a build that was never published showed each frame as soon as it was drawn.
+  LOAD_TEST = 64  // In card_flags: the recorder played this by itself to time loads (load-test.h). It is not a run.
+};
+enum
+{
+  TEST_PARTS = 4,  // Starts of the game that make a pass of the load test
+  MOST_PASSES = 20
 };
 // Every time in a recording is in ticks of the GameCube's time base, 40500000 a second. In Wii mode
 // the time base runs at 60750000, a quarter of the faster bus, so what is read from it is scaled.
@@ -39,7 +46,13 @@ typedef struct
   uint16_t code_sectors;
   uint16_t unused;
   uint32_t code_bytes;
-  uint8_t reserved[440];
+  // Only with LOAD_TEST: how many starts of the game the test was to have, and for each pass of
+  // TEST_PARTS starts the share, in hundredths, that reads were held back for of the game's time
+  // before them: of its first 100 ms, and of what a longer pause has over that. Only Podrace for Wii
+  // holds reads, so they are 0 from podrace.dol.
+  uint32_t test_starts;
+  uint8_t test_shares[MOST_PASSES][2];
+  uint8_t reserved[396];
 } Header;
 _Static_assert(sizeof(Header) == 512, "header sector size");
 

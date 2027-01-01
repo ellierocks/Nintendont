@@ -5,6 +5,7 @@
 #include "Config.h"
 #include "debug.h"
 #include "ff_utf8.h"
+#include "Podrace.h"
 
 // Triforce variables.
 extern vu32 TRIGame;
@@ -135,6 +136,15 @@ int GCNCard_Load(int slot)
 
 		// Append the file extension. (with NULL terminator)
 		memcpy(fname_ptr, ".raw", 5);
+	}
+
+	// Podrace: the load test has a card of its own, and nothing in slot B.
+	const char *const TestCard = PodraceTestCard();
+	if (TestCard)
+	{
+		if (slot)
+			return -3;
+		memcpy(ctx->filename, TestCard, strlen(TestCard) + 1);
 	}
 
 	sync_after_write(ctx->filename, sizeof(ctx->filename));

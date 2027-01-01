@@ -11,6 +11,7 @@ typedef uint8_t u8;
 #define CACHED 0x80000000u
 #define UNCACHED 0xc0000000u
 #define STATE ((PodraceState*)(CACHED + PODRACE_STATE))
+#define SETUP ((const PodraceSetup*)(CACHED + PODRACE_SETUP))
 #define LINK ((const volatile PodraceLink*)(UNCACHED + PODRACE_LINK))
 #define RING ((Block*)(CACHED + PODRACE_RING))
 // The game's functions. They are out of reach of a plain call from here.
@@ -101,9 +102,13 @@ static void commit(PodraceState* s, Block* b)
   publish(s);
 }
 
+#include "load-test.h"
+
 u32 pad_read(volatile u8* pads)
 {
   u32 result = PADRead(pads);
+  if (SETUP->test_starts)
+    load_test_pads(pads);
   for (int i = 0; i < 24; i++)
     ((u8*)raw)[i] = pads[i];
   return result;
@@ -225,7 +230,7 @@ static void record(PodraceState* s, u32 rng)
     f->pads[0][0] |= 0x40;
   ++s->frame;
   s->held = (f->pads[0][1] & 0x74) == 0x74 ? s->held + 1 : 0;
-  if (s->held >= 90)
+  if (s->held >= 90 || test.finished)
   {
     s->stopped = 1;
     b->flags |= 1;
@@ -278,6 +283,8 @@ void hook(void)
   u32 start = time_base();
   PodraceState* s = STATE;
   record(s, rng);
+  if (SETUP->test_starts)
+    load_test_step(SETUP->test_starts);
   u32 elapsed = WII_TICKS(time_base() - start);
   if (elapsed > s->cost)
     s->cost = elapsed;

@@ -26,5 +26,9 @@ void PodraceReadDirect(void);
 // Reads are following one another, so the main loop should not wait between its turns.
 bool PodraceHot(void);
 void PodraceClose(void);
+// The load test's blank memory card on the SD card, or NULL when someone plays.
+const char *PodraceTestCard(void);
+// The load test is over and its recording is on the SD card, so the console can go off.
+bool PodraceTestOver(void);
 
 #endif

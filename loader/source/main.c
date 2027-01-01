@@ -963,7 +963,6 @@ int main(int argc, char **argv)
 		// Set up the memory card file.
 		char BasePath[20];
 		snprintf(BasePath, sizeof(BasePath), "%s:/saves", GetRootDevice());
-		f_mkdir_char(BasePath);
 
 		char MemCardName[8];
 		memset(MemCardName, 0, 8);
@@ -996,6 +995,8 @@ int main(int argc, char **argv)
 
 		char MemCard[32];
 		snprintf(MemCard, sizeof(MemCard), "%s/%s.raw", BasePath, MemCardName);
+		// Podrace: the load test, which is all that has a card on the SD card, makes a blank one of its own.
+		snprintf(MemCard, sizeof(MemCard), "%s", PodraceTestCard());
 		gprintf("Using %s as Memory Card.\r\n", MemCard);
 		FIL f;
 		if (f_open_char(&f, MemCard, FA_READ|FA_OPEN_EXISTING) != FR_OK)

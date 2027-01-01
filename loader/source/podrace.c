@@ -93,6 +93,18 @@ static u32 code_words[MAX_WORDS];
 static int code_count, word_count;
 static bool own_codes;
 static bool log_on = true;
+// The load test: the game plays itself through every level load, with reads held back by a different
+// share in each pass (kernel/Podrace.c). The usual shares come first, last and in the middle, which
+// shows how much a load moves by itself. The others change one at a time, and the last two go further.
+static const struct { const char *name, *note; u8 passes; } tests[] = {
+	{"off", "Off: play as usual.", 0},
+	{"one pass, about 15 minutes", "Plays every level load by itself, then turns the Wii off. Needs no controller.", 1},
+	{"ten passes, under 3 hours", "The same ten times, to measure loads with other settings. Turns the Wii off.", 10}
+};
+static const u8 test_shares[10][2] = {
+	{50, 10}, {50, 0}, {30, 10}, {50, 25}, {50, 10}, {70, 10}, {0, 0}, {50, 50}, {30, 25}, {50, 10}};
+// Not kept for the next time, so that nobody gets a test when they meant to play.
+static int test;
 // For the recording: a codes.ini with only the codes that are on, as Podrace writes one for a run.
 static char *codes_text;
 static u32 codes_bytes;
@@ -384,6 +396,11 @@ static void draw_menu(int at, const char *said)
 		at == 1 + code_count ? ">" : " ", log_on ? "on" : "off");
 	if (at == 1 + code_count)
 		note = "ndebug.log on the SD card. The game starts and resets a little slower with it.";
+	y += 20;
+	PrintFormat(DEFAULT_SIZE, at == 2 + code_count ? BLUE : BLACK, MENU_POS_X, y, "%s Load test: %s",
+		at == 2 + code_count ? ">" : " ", tests[test].name);
+	if (at == 2 + code_count)
+		note = tests[test].note;
 	y += 30;
 	PrintFormat(DEFAULT_SIZE, said ? MAROON : GRAY, MENU_POS_X, y, "%s", said ? said : note);
 	y += 30;
@@ -396,6 +413,11 @@ static void draw_menu(int at, const char *said)
 	}
 	GRRLIB_Render();
 	ClearScreen();
+}
+
+const char *PodraceTestCard(void)
+{
+	return "sd:" PODRACE_TEST_CARD;
 }
 
 void PodraceMenu(void)
@@ -419,7 +441,7 @@ void PodraceMenu(void)
 	free(own);
 	load_settings();
 	settings_text(before, sizeof(before));
-	rows = 2 + code_count;
+	rows = 3 + code_count;
 
 	// The button that started the app is still down.
 	for (i = 0; i < 120; i++)
@@ -458,8 +480,10 @@ void PodraceMenu(void)
 			else
 				code->on = !code->on;
 		}
-		else if (ok)
+		else if (ok && at == 1 + code_count)
 			log_on = !log_on;
+		else if (ok)
+			test = (test + 1) % (sizeof(tests) / sizeof(tests[0]));
 		else if (down)
 			at = (at + 1) % rows;
 		else if (up)
@@ -476,6 +500,19 @@ void PodraceMenu(void)
 	settings_text(after, sizeof(after));
 	if (strcmp(before, after) && !write_file(SETTINGS, after, strlen(after)))
 		PodraceRefuse("Can't keep the menu's choices on the SD card. Is it locked?");
+	if (test)
+	{
+		static const WCHAR card[] = {'s', 'd', ':', '/', 'p', 'o', 'd', 'r', 'a', 'c', 'e', '/',
+			'l', 'o', 'a', 'd', 't', 'e', 's', 't', '.', 'r', 'a', 'w', 0}; // PODRACE_TEST_CARD
+		FRESULT res = f_unlink(card);
+		if (res != FR_OK && res != FR_NO_FILE)
+			PodraceRefuse("Can't make the load test's memory card on the SD card. Is it locked?");
+		// The log has what the loads are made of, and no codes: they change what the game does.
+		ncfg->Config |= NIN_CFG_MEMCARDEMU;
+		log_on = true;
+		for (i = 0; i < code_count; i++)
+			codes[i].on = false;
+	}
 	if (log_on)
 		ncfg->Config |= NIN_CFG_LOG;
 	else
@@ -754,7 +791,11 @@ void PodracePrepare(const u8 *disc)
 	if (!mkdir_ok(month))
 		refuse_sd("Can't make this month's folder on the SD card.");
 
-	read_slot_a_saves(&card_mbits, &saves, &save_bytes, &save_sectors);
+	// The load test starts on a blank card of its own and leaves the one in slot A alone.
+	if (test)
+		card_mbits = 16;
+	else
+		read_slot_a_saves(&card_mbits, &saves, &save_bytes, &save_sectors);
 
 	++run;
 	snprintf(path, sizeof(path), "%s/%s_%06u.podrace", month, stamp, (unsigned)run);
@@ -784,6 +825,12 @@ void PodracePrepare(const u8 *disc)
 			sector->recorder = RECORDER;
 			sector->code_sectors = code_sectors;
 			sector->code_bytes = codes_bytes;
+			if (test)
+			{
+				sector->card_flags |= LOAD_TEST;
+				sector->test_starts = tests[test].passes * TEST_PARTS;
+				memcpy(sector->test_shares, test_shares, tests[test].passes * 2);
+			}
 		}
 		else if (i <= save_sectors)
 		{
@@ -815,7 +862,8 @@ void PodracePrepare(const u8 *disc)
 	setup->started = (u32)now;
 	setup->first = first;
 	setup->limit = SECTORS - first;
-	setup->options = 0;
+	setup->test_starts = tests[test].passes * TEST_PARTS;
+	memcpy(setup->test_shares, test_shares, tests[test].passes * 2);
 	strncpy(setup->path, path + 3, sizeof(setup->path) - 1);  // From the card's root, for the kernel
 	state->run = run;
 	state->started = (u32)now;
@@ -825,10 +873,17 @@ void PodracePrepare(const u8 *disc)
 
 	say(BLACK, "Run %u   %s   %u MiB free", (unsigned)run, stamp, (unsigned)free_mb);
 	say(BLACK, " ");
-	say(BLACK, "Stop: hold L+R+Z+Down until the top-left bar fills.");
+	if (test)
+	{
+		say(BLACK, "Load test, %s. No codes, and a blank memory card of its own.", tests[test].name);
+		say(BLACK, "Leave the Wii alone until it turns itself off. The TV can be off.");
+		say(BLACK, "To end it early, hold L+R+Z+Down on controller 1 for two seconds.");
+	}
+	else
+		say(BLACK, "Stop: hold L+R+Z+Down until the top-left bar fills.");
 	say(BLACK, "Yellow = saving   Green = safe to power off   Red = SD error");
 	say(BLACK, "Leave the SD card in during play.");
 	say(BLACK, " ");
 	say(BLACK, "Starting the game...");
-	sleep(4);
+	sleep(test ? 8 : 4);
 }

@@ -38,6 +38,29 @@ the SD card.
   and after the saves a `codes.ini` with only those codes, as Podrace writes one for a run.
 - **Log for troubleshooting.** `ndebug.log` at the root of the SD card. Nintendont writes some hundreds of lines
   each time the game starts or resets, which takes a few seconds.
+- **Load test.** Off unless it is turned on, each time. See [below](#the-load-test).
+
+## The load test
+
+The game plays itself through the 17 level loads of the record route, with nobody at the controller, and records it. That
+shows what each load takes under each setting, instead of one played recording at a time.
+
+- **What it plays** is [load-test.h](load-test.h): the route in four parts, each from a start of the game, with the game's
+  music off. It is the script Podrace times its own loads with (`Tools/podrace/load-times.py podrace`), which reaches the
+  Diner with a few presses and then asks the game for one level after another. Each step also waits for the game's loader,
+  as a real drive takes its own time. A part that gets stuck for two minutes is given up for the next one.
+- **A pass** is the four parts, about 15 minutes. The menu has one pass, or ten, which take about 2 hours 40.
+- **Each pass holds reads back by its own shares** (see [Loads](#loads)), which are `test_shares` in
+  [loader/source/podrace.c](../loader/source/podrace.c). The usual ones come first, in the middle and last, so that a
+  drive getting warm shows. The header keeps them all, and the log says them at each start of the game.
+- **The recording is marked** with `LOAD_TEST` in the header, so that it is never taken for a run.
+- **It has a blank memory card of its own**, `podrace/loadtest.raw` on the SD card, made anew each time and played with
+  Nintendont's memory card emulation. The card in slot A is neither read nor written. No codes are on, and the log is.
+- **The console turns itself off** once the recording is on the SD card, or when it can't be written. Holding L+R+Z+Down
+  ends it early.
+
+To change the script, change it in Podrace too (`Tools/podrace/dol/load-test.h`), where `test-loads.py` plays it in the
+emulator and checks that every level loads.
 
 ## Loads
 

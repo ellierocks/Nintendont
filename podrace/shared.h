@@ -20,6 +20,7 @@
 
 #define PODRACE_MAGIC 0x504f4452u  // PODR
 #define PODRACE_HOOKS 4
+#define PODRACE_TEST_CARD "/podrace/loadtest.raw"  // The load test's blank memory card, an image on the SD card
 
 // The start of resident.bin.
 typedef struct
@@ -36,8 +37,9 @@ typedef struct
   uint32_t run, started;
   uint32_t first;  // The file's sector that block 0 goes to, after the header and the saves
   uint32_t limit;  // How many blocks the file has room for
-  uint32_t options;  // None now
-  char path[104];  // On the SD card, from its root
+  uint32_t test_starts;  // How many starts of the game the load test takes, or 0 when someone plays
+  uint8_t test_shares[MOST_PASSES][2];  // As in the recording's header
+  char path[64];  // On the SD card, from its root
 } PodraceSetup;
 _Static_assert(sizeof(PodraceSetup) == 128, "four cache lines");
 

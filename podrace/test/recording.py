@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
 """Records on an SD card whose writes fail, which nobody can try on a Wii.
 
-The recorder runs in qemu-ppc (game.c) and the kernel's part of it in qemu-armeb (kernel.c), both as
-podrace/build.sh built them for the app. They share memory as the Wii's two processors do. Build first.
-Needs QEMU's user mode, mkfs.fat and mtools: qemu-user, dosfstools and mtools in Debian and Ubuntu.
-
-    podrace/build.sh && podrace/test/recording.py
+The recorder runs in qemu-ppc (game.c) and the kernel's part of it in qemu-armeb (kernel.c), both as they
+were built for the app. They share memory as the Wii's two processors do. podrace/build.sh runs this.
 """
 import pathlib
 import struct
@@ -55,7 +52,8 @@ class Wii:
             self.programs = []
             for qemu, program, words in (("qemu-armeb", "kernel.elf", 3), ("qemu-ppc", "game.elf", 1)):
                 files = shared.fileno(), card.fileno()
-                self.programs.append(subprocess.Popen([qemu, HERE / program], pass_fds=files,
+                # -B moves the program's memory up, as Linux allows nothing at address 0.
+                self.programs.append(subprocess.Popen([qemu, "-B", "0x100000000", HERE / program], pass_fds=files,
                                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE))
                 self.ask(self.programs[-1], bytes(files), words)
 
@@ -65,7 +63,7 @@ class Wii:
         program.stdin.flush()
         answer = program.stdout.read(4 * words)
         if len(answer) != 4 * words:
-            raise AssertionError(f"{program.args[1].name} ended with {program.wait()}")
+            raise AssertionError(f"{program.args[-1].name} ended with {program.wait()}")
         return struct.unpack(f">{words}I", answer)
 
     def play(self, frames, held=0):

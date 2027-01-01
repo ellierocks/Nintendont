@@ -121,8 +121,8 @@ It needs podman or docker. The result is `podrace/out/apps/podrace`, to copy int
 builds with the compilers of 2019, so [Containerfile](Containerfile) takes those from an archive and checks their
 hashes.
 
-`podrace/test/recording.py` then runs the recorder and the kernel's part of it, as they were just built, in QEMU
-with an SD card whose writes fail. It needs QEMU's user mode (`qemu-user`), `dosfstools` and `mtools`.
+It ends with [test/recording.py](test/recording.py), which runs the recorder and the kernel's part of it, as they
+were just built, in QEMU with an SD card whose writes fail.
 
 A version for players is a tag `wii-N`, with N as the `<version>` in [app/meta.xml](app/meta.xml), one more than
 the last. Its build is published as `podrace-wii.zip`, which Podrace's packages take

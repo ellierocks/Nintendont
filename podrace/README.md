@@ -4,8 +4,9 @@ This fork of [Nintendont](https://github.com/FIX94/Nintendont) starts the origin
 (`GL5E4F`, revision 0) in Wii mode and records the run for [Podrace](https://github.com/ellierocks/podrace), in the
 format its `podrace.dol` writes on a GameCube. The branch `podrace` holds it; `master` follows Nintendont.
 
-It is experimental. It has started the game and recorded a run on one Wii. The first recording's loads were 3 to 8%
-slower than `podrace.dol`'s on the same Wii; the change made for that (see [Loads](#loads)) has not been measured.
+It is experimental: it has recorded a few short runs, on one Wii. The first one's loads were 3 to 8% slower than
+`podrace.dol`'s on the same Wii. What was changed for that (see [Loads](#loads)) is still to be measured with the
+[load test](#the-load-test).
 
 ## What is different from Nintendont
 
@@ -16,15 +17,15 @@ slower than `podrace.dol`'s on the same Wii; the change made for that (see [Load
   memory the game can't see. The kernel sends the game's start through it, and it hooks the game's controller read.
 - **The kernel writes the recording** ([kernel/Podrace.c](../kernel/Podrace.c)). The recorder fills 512-byte blocks in
   shared memory ([shared.h](shared.h)), and the kernel adds each to the file. It leaves the SD card alone while the
-  game loads.
+  game loads. A write that fails gets up to ten tries in half a second. If none works, the recording ends with the
+  blocks that are saved, and the bar at the top left turns red.
 - **The loader makes the file** ([loader/source/podrace.c](../loader/source/podrace.c)):
   `podrace/replays/YYYY-MM/YYYYMMDD_HHMMSS_NNNNNN.podrace`, with the run's header and the game's saves from the memory
   card. The file grows a block at a time, about 25 KiB a minute.
-
 - **Loads are meant to take as long as from a GameCube** (see [Loads](#loads)).
 
 Times in a recording are in the GameCube's ticks, so Podrace's tools read it as they read any other. The header's
-`WII_MODE` flag says where it came from.
+`WII_MODE` flag says where it came from, and `recorder` has the version of the app. Versions 1 to 5 all wrote 1 there.
 
 ## The menu
 
@@ -36,8 +37,8 @@ the SD card.
   are on to `podrace/wii.gct` for Nintendont's code handler, which runs them after each controller read and thread
   wake, not once a frame as Dolphin does. The recording has them too: its header's `code_sectors` and `code_bytes`,
   and after the saves a `codes.ini` with only those codes, as Podrace writes one for a run.
-- **Log for troubleshooting.** `ndebug.log` at the root of the SD card. Nintendont writes some hundreds of lines
-  each time the game starts or resets, which takes a few seconds.
+- **Log for troubleshooting.** Off until it is turned on. `ndebug.log` at the root of the SD card. Nintendont writes
+  some hundreds of lines each time the game starts or resets, which takes a few seconds.
 - **Load test.** Off unless it is turned on, each time. See [below](#the-load-test).
 
 ## The load test
@@ -119,6 +120,9 @@ Podrace, which compares a recording with ones `podrace.dol` made on the same Wii
 It needs podman or docker. The result is `podrace/out/apps/podrace`, to copy into `apps` on an SD card. Nintendont only
 builds with the compilers of 2019, so [Containerfile](Containerfile) takes those from an archive and checks their
 hashes.
+
+`podrace/test/recording.py` then runs the recorder and the kernel's part of it, as they were just built, in QEMU
+with an SD card whose writes fail. It needs QEMU's user mode (`qemu-user`), `dosfstools` and `mtools`.
 
 A version for players is a tag `wii-N`, with N as the `<version>` in [app/meta.xml](app/meta.xml), one more than
 the last. Its build is published as `podrace-wii.zip`, which Podrace's packages take

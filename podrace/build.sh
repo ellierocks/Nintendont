@@ -11,7 +11,7 @@ image=podrace-wii-toolchain
 "$engine" image inspect "$image" >/dev/null 2>&1 || "$engine" build -t "$image" -f "$here/Containerfile" "$here"
 volume="$here/..:/work"
 if [[ $engine == podman ]]; then volume+=:Z; fi
-"$engine" run --rm --network none -v "$volume" "$image" make
+"$engine" run --rm --network none -v "$volume" "$image" sh -c 'make && make -C podrace/test'
 mkdir -p "$out/apps/podrace"
 cp "$here/../loader/loader.dol" "$out/apps/podrace/boot.dol"
 cp "$here/app/meta.xml" "$here/app/icon.png" "$out/apps/podrace/"

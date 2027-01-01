@@ -100,6 +100,8 @@ export LIBPATHS	:=	$(foreach dir,$(LIBDIRS),-L$(dir)/lib) \
 					-L$(LIBOGC_LIB)
 
 export OUTPUT	:=	$(CURDIR)/$(TARGET)
+# Podrace: has the app's version, for the menu and the recordings.
+export PODRACE_META	:=	$(CURDIR)/../podrace/app/meta.xml
 .PHONY: $(BUILD) clean
 
 #---------------------------------------------------------------------------------
@@ -128,6 +130,9 @@ DEPENDS	:=	$(OFILES:.o=.d)
 #---------------------------------------------------------------------------------
 $(OUTPUT).dol: $(OUTPUT).elf
 $(OUTPUT).elf: $(OFILES)
+
+podrace.o: $(PODRACE_META)
+podrace.o: CFLAGS += -DPODRACE_VERSION=$(shell sed -n 's:.*<version>\([0-9]*\)</version>.*:\1:p' $(PODRACE_META))
 
 #---------------------------------------------------------------------------------
 # This rule links in binary data with the .jpg extension

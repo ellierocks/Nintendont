@@ -46,7 +46,7 @@ The game plays itself through the 17 level loads of the record route, with nobod
 shows what each load takes under each setting, instead of one played recording at a time.
 
 - **What it plays** is [load-test.h](load-test.h): the route in four parts, each from a start of the game, with the game's
-  music off. It is the script Podrace times its own loads with (`Tools/podrace/load-times.py podrace`), which reaches the
+  Music option held off. It is the script Podrace times its own loads with (`Tools/podrace/load-times.py podrace`), which reaches the
   Diner with a few presses and then asks the game for one level after another. Each step also waits for the game's loader,
   as a real drive takes its own time. A part that gets stuck for two minutes is given up for the next one.
 - **A pass** is the four parts, about 15 minutes. The menu has one pass, or ten, which take about 2 hours 40.

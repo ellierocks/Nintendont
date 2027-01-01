@@ -19,8 +19,6 @@
 #define PODRACE_END (PODRACE_RING + PODRACE_BLOCKS * 512)
 
 #define PODRACE_MAGIC 0x504f4452u  // PODR
-// PodraceSetup's options.
-#define PODRACE_EARLY_COPY 2u  // The game shows a frame as soon as it is drawn (resident.c, early_copy)
 #define PODRACE_HOOKS 4
 
 // The start of resident.bin.
@@ -38,7 +36,7 @@ typedef struct
   uint32_t run, started;
   uint32_t first;  // The file's sector that block 0 goes to, after the header and the saves
   uint32_t limit;  // How many blocks the file has room for
-  uint32_t options;
+  uint32_t options;  // None now
   char path[104];  // On the SD card, from its root
 } PodraceSetup;
 _Static_assert(sizeof(PodraceSetup) == 128, "four cache lines");

@@ -2,7 +2,7 @@
 <app version="1">
 	<name>Podrace</name>
 	<coder>Podrace, on Nintendont by FIX94 and crediar</coder>
-	<version>1</version>
+	<version>2</version>
 	<release_date>20261231000000</release_date>
 	<short_description>LEGO Star Wars, recorded</short_description>
 	<long_description>Starts the original USA LEGO Star Wars disc in Wii mode and records the run for Podrace, in podrace/replays on this SD card.

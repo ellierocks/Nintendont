@@ -62,8 +62,8 @@ __attribute__((noinline)) static void draw_status(PodraceState* s)
   if (!(held | stopped | err))
     return;
   // The game draws over the bar every frame, so it flickers. After an error, show it for ten seconds and
-  // then only while the stop buttons are held.
-  if (err)
+  // then only while the stop buttons are held. Once stopped it stays, as the player waits for it.
+  if (err && !stopped)
   {
     if (held >= 600 && (raw[0][1] & 0x74) != 0x74)
       return;
@@ -141,15 +141,19 @@ static void record(PodraceState* s, u32 rng)
     s->busy = busy;
     publish(s);
   }
-  if (s->error || s->stopped)
+  if (s->error)
     return;
+  // The last blocks can still fail once the recording was stopped.
   u32 failed = LINK->error;
-  if (failed || s->produced - LINK->saved >= PODRACE_BLOCKS || s->produced >= s->limit)
+  if (!failed && !s->stopped && (s->produced - LINK->saved >= PODRACE_BLOCKS || s->produced >= s->limit))
+    failed = PODRACE_ERROR_FULL;
+  if (failed)
   {
-    s->error = failed ? failed : PODRACE_ERROR_FULL;
+    s->error = failed;
     publish(s);
-    return;
   }
+  if (failed || s->stopped)
+    return;
   Block* b = RING + s->produced % PODRACE_BLOCKS;
   u32 level = SDA(0x804093ac), target = SDA(0x804093b0);
   u8 music = *(volatile u8*)0x803e02a1;

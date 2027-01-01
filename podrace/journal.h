@@ -5,7 +5,6 @@
 #include <stdint.h>
 
 // All fields in the file are big endian. The first sector is a run descriptor.
-#define RECORDER 1
 enum
 {
   QUICK_SECTORS = 4096,
@@ -40,7 +39,7 @@ typedef struct
   uint32_t card_flags;
   uint8_t drive_date[4];
   uint32_t frames_60;
-  uint32_t recorder;
+  uint32_t recorder;  // With WII_MODE, the app's version (app/meta.xml). Versions 1 to 5 all wrote 1.
   // The Gecko codes that were on, as the text of a codes.ini with only those in it, in the sectors
   // after the saves'. The blocks come after both.
   uint16_t code_sectors;

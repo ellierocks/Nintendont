@@ -17,6 +17,8 @@
 #include "alloc.h"
 #include "common.h"
 
+#define WRITE_LIMIT (1898437 / 2) // Half a second of HW_TIMER
+
 extern bool access_led;
 u32 s_size;	// Sector size.
 u32 s_cnt;	// Sector count.
@@ -97,14 +99,23 @@ DRESULT disk_write_sd (
 	UINT count			/* Number of sectors to write */
 )
 {
+	// Podrace: Nintendont took every write for a good one, as sdio_WriteSectors is false when one fails
+	// and never negative. FatFs gives a file up after one error, so a write has ten tries here. The game
+	// waits meanwhile, so a card that is slow to fail has fewer, but always a second one.
+	u32 Tries = 0, Start = read32(HW_TIMER);
+
 	//turn on drive led
 	if (access_led) set32(HW_GPIO_OUT, GPIO_SLOT_LED);
 
-	if( sdio_WriteSectors( sector, count, buff ) < 0 )
+	while( !sdio_WriteSectors( sector, count, buff ) )
 	{
-		//turn off drive led
-		if (access_led) clear32(HW_GPIO_OUT, GPIO_SLOT_LED);
-		return RES_ERROR;
+		Tries++;
+		if( Tries == 10 || (Tries > 1 && read32(HW_TIMER) - Start > WRITE_LIMIT) )
+		{
+			//turn off drive led
+			if (access_led) clear32(HW_GPIO_OUT, GPIO_SLOT_LED);
+			return RES_ERROR;
+		}
 	}
 
 	//turn off drive led

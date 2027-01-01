@@ -43,7 +43,7 @@ static void show(void)
 	int i;
 	ClearScreen();
 	PrintFormat(DEFAULT_SIZE, BLACK, MENU_POS_X, MENU_POS_Y,
-		"Podrace for Wii, recorder %u  -  experimental console recording", RECORDER);
+		"Podrace for Wii %u  -  experimental console recording", PODRACE_VERSION);
 	for (i = 0; i < count; i++)
 		PrintFormat(DEFAULT_SIZE, colors[i], MENU_POS_X, MENU_POS_Y + 20 * (i + 2), "%s", lines[i]);
 	GRRLIB_Render();
@@ -92,7 +92,9 @@ static Code codes[MAX_CODES];
 static u32 code_words[MAX_WORDS];
 static int code_count, word_count;
 static bool own_codes;
-static bool log_on = true;
+static bool log_on;
+// A setting named "log" is from version 5 or before, where the log was on by default. It is ignored.
+#define LOG_SETTING "troubleshooting-log="
 // The load test: the game plays itself through every level load, with reads held back by a different
 // share in each pass (kernel/Podrace.c). The usual shares come first, last and in the middle, which
 // shows how much a load moves by itself. The others change one at a time, and the last two go further.
@@ -278,7 +280,7 @@ static u32 gct_bytes(void)
 static void settings_text(char *out, size_t size)
 {
 	int i, at;
-	at = snprintf(out, size, "# Podrace for Wii: what its menu was left at.\nlog=%d\n", log_on);
+	at = snprintf(out, size, "# Podrace for Wii: what its menu was left at.\n" LOG_SETTING "%d\n", log_on);
 	for (i = 0; i < code_count && at < (int)size; i++)
 		if (codes[i].on)
 			at += snprintf(out + at, size - at, "code=%s\n", codes[i].name);
@@ -299,8 +301,8 @@ static void load_settings(void)
 		if (end)
 			*end = 0;
 		line = trimmed(line);
-		if (!strncmp(line, "log=", 4))
-			log_on = line[4] != '0';
+		if (!strncmp(line, LOG_SETTING, strlen(LOG_SETTING)))
+			log_on = line[strlen(LOG_SETTING)] != '0';
 		else if (!strncmp(line, "code=", 5))
 			for (i = 0; i < code_count; i++)
 				if (!codes[i].bad && !strcmp(codes[i].name, line + 5) && gct_bytes() + codes[i].words * 4u <= GCT_LIMIT)
@@ -369,7 +371,7 @@ static void draw_menu(int at, const char *said)
 		on += codes[i].on;
 	ClearScreen();
 	PrintFormat(DEFAULT_SIZE, BLACK, MENU_POS_X, MENU_POS_Y,
-		"Podrace for Wii, recorder %u  -  experimental console recording", RECORDER);
+		"Podrace for Wii %u  -  experimental console recording", PODRACE_VERSION);
 	PrintFormat(DEFAULT_SIZE, at == 0 ? BLUE : BLACK, MENU_POS_X, y, "%s Start the game", at == 0 ? ">" : " ");
 	y += 30;
 	PrintFormat(DEFAULT_SIZE, GRAY, MENU_POS_X, y, "  Codes%s. They change the game; a recording says which were on.",
@@ -822,7 +824,7 @@ void PodracePrepare(const u8 *disc)
 			sector->save_bytes = save_bytes;
 			sector->card_flags = CARD_FLAG_PROBED | FAST_PADS | WII_MODE;
 			sector->frames_60 = frames_60;
-			sector->recorder = RECORDER;
+			sector->recorder = PODRACE_VERSION;
 			sector->code_sectors = code_sectors;
 			sector->code_bytes = codes_bytes;
 			if (test)

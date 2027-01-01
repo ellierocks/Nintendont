@@ -32,7 +32,7 @@ jobs:
           if-no-files-found: error
 
   # A tag wii-N, with N as the version in podrace/app/meta.xml, publishes the app. Podrace's packages
-  # take it from there (Tools/podrace/wii-app.lock in ellierocks/podrace).
+  # take it from there (Tools/podrace/fetch-wii-app.sh in ellierocks/podrace).
   release:
     name: release
     if: startsWith(github.ref, 'refs/tags/wii-')

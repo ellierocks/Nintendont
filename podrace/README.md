@@ -102,7 +102,7 @@ hashes.
 
 A version for players is a tag `wii-N`, with N as the `<version>` in [app/meta.xml](app/meta.xml), one more than
 the last. Its build is published as `podrace-wii.zip`, which Podrace's packages take
-(`Tools/podrace/wii-app.lock` there names the tag and the zip's hash). Podrace tells a card's app from its own by
+(`Tools/podrace/fetch-wii-app.sh` there names the tag and the zip's hash). Podrace tells a card's app from its own by
 that number, so every published build needs a new one.
 
 With the log on, lines that start `Podrace:` say whether the recorder got into the game, what stopped a recording

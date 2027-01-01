@@ -24,6 +24,25 @@ static u8 *Sector;
 static bool Prepared, Writing;
 static u32 Saved, Polled, Starts, Changes;
 
+// Loads. In Wii mode the processor is half as fast again as a GameCube's, so the game asks for its
+// next piece of the disc sooner than it would there. The kernel's own handling makes each read start
+// and end later than the drive does. What the drive sees should be what a GameCube shows it: each
+// read is held back by half the time the game took since the last one ended, less what the kernel
+// has cost already. Times are in HW_TIMER ticks.
+#define TICKS_PER_MS 1898
+#define LOAD_GAP (100 * TICKS_PER_MS) // Reads further apart than this are not one load's.
+#define SEEN_COST 152 // 80 us: DIUpdateRegisters' own wait, and half a turn of the main loop.
+#define POLL_COST 47 // 25 us: half the time between two looks at the drive.
+#define COST_LIMIT (2 * TICKS_PER_MS)
+#define LEAST_HOLD 38 // 20 us
+#define MOST_HOLD (20 * TICKS_PER_MS) // Nothing else in the main loop runs while a read is held.
+
+static u32 ReadSeen, ReadStart, DriveEnd, ReadEnd, StartCost, EndCost;
+static bool Reading, ReadTimed, Stalled;
+// What the log says of each load: time in the drive, the game's time between reads, the time reads
+// were held back, and the kernel's cost that no hold could take off.
+static struct { u32 reads, drive, between, held, late, cost; } Load;
+
 static void Tell(u32 Error)
 {
 	LINK->saved = Saved;
@@ -94,22 +113,93 @@ u32 PodraceEntry(u32 GameEntry)
 	return CODE->entry;
 }
 
+void PodraceReadSeen(void)
+{
+	u32 now, gap, cost, hold;
+
+	if (!Prepared)
+		return;
+	now = read32(HW_TIMER);
+	gap = TimerDiffTicks(ReadEnd);
+	if (ReadTimed && !Stalled && gap < LOAD_GAP)
+	{
+		cost = SEEN_COST + StartCost + EndCost;
+		gap = gap > SEEN_COST ? gap - SEEN_COST : 0;
+		hold = gap / 2 > cost ? gap / 2 - cost : 0;
+		if (hold > MOST_HOLD)
+			hold = MOST_HOLD;
+		Load.reads++;
+		Load.between += gap;
+		Load.cost += cost;
+		if (hold >= LEAST_HOLD)
+		{
+			udelay(hold * 59 / 112); // Ticks to microseconds
+			Load.held += TimerDiffTicks(now);
+		}
+		else if (cost > gap / 2)
+			Load.late += cost - gap / 2;
+	}
+	Stalled = false;
+	Reading = true;
+	ReadSeen = ReadStart = DriveEnd = read32(HW_TIMER);
+}
+
+void PodraceReadStarted(void)
+{
+	ReadStart = read32(HW_TIMER);
+}
+
+void PodraceDriveDone(void)
+{
+	DriveEnd = read32(HW_TIMER);
+}
+
+void PodraceReadEnded(void)
+{
+	if (!Reading)
+		return;
+	Reading = false;
+	ReadEnd = read32(HW_TIMER);
+	StartCost = ReadStart - ReadSeen;
+	EndCost = ReadEnd - DriveEnd + POLL_COST;
+	// A timer that wrapped, or a read of the start of the game that the kernel was slow with.
+	if (StartCost > COST_LIMIT || EndCost > COST_LIMIT || DriveEnd < ReadStart)
+	{
+		ReadTimed = false;
+		return;
+	}
+	Load.drive += DriveEnd - ReadStart;
+	ReadTimed = true;
+}
+
 void PodraceUpdate(void)
 {
 	const Block *block;
 	u32 produced;
+	bool loading;
 	UINT wrote;
 	s32 res;
 
 	if (!Prepared || TimerDiffTicks(Polled) < 3797) // About 2 ms
 		return;
 	Polled = read32(HW_TIMER);
+	// The SD card holds this loop up for some milliseconds, so it waits for a load to be over.
+	loading = Reading || (ReadTimed && TimerDiffTicks(ReadEnd) < LOAD_GAP);
+	if (Load.reads && !Reading && TimerDiffTicks(ReadEnd) > 2000 * TICKS_PER_MS)
+	{
+		dbgprintf("Podrace: load of %u reads: %u ms in the drive, %u ms between, %u ms held, %u ms late, %u us a read, last %u and %u\r\n",
+			Load.reads, Load.drive / TICKS_PER_MS, Load.between / TICKS_PER_MS, Load.held / TICKS_PER_MS,
+			Load.late / TICKS_PER_MS, Load.cost / Load.reads * 59 / 112, StartCost * 59 / 112, EndCost * 59 / 112);
+		memset32(&Load, 0, sizeof(Load));
+		Stalled = true;
+	}
 	sync_before_read((void*)PODRACE_STATE, sizeof(PodraceState));
-	if (STATE->patched != Changes || STATE->boot + STATE->booted != Starts)
+	if (!loading && (STATE->patched != Changes || STATE->boot + STATE->booted != Starts))
 	{
 		Changes = STATE->patched;
 		Starts = STATE->boot + STATE->booted;
 		dbgprintf("Podrace: start %u of the game, changes made %02X\r\n", Starts, Changes);
+		Stalled = true;
 	}
 	produced = STATE->produced;
 	if (!Writing || produced == Saved)
@@ -118,8 +208,9 @@ void PodraceUpdate(void)
 	// recorder is getting far ahead or has been stopped.
 	if (DI_IRQ)
 		return;
-	if (STATE->busy && !STATE->stopped && produced - Saved < PODRACE_BLOCKS / 2)
+	if ((STATE->busy || loading) && !STATE->stopped && produced - Saved < PODRACE_BLOCKS / 2)
 		return;
+	Stalled = true;
 	block = RING + Saved % PODRACE_BLOCKS;
 	sync_before_read((void*)block, 512);
 	memcpy(Sector, block, 512);

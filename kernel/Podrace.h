@@ -10,6 +10,13 @@ void PodraceInit(void);
 u32 PodraceEntry(u32 GameEntry);
 // Write a finished block of the recording to the SD card, when that can't hold the game up.
 void PodraceUpdate(void);
+// A read of the disc, so that loads take as long as from a GameCube (podrace/README.md, "Loads").
+// Seen: the game asked for it, and this holds it back. Started: the drive was told. DriveDone: the
+// drive was seen to finish. Ended: the game was told.
+void PodraceReadSeen(void);
+void PodraceReadStarted(void);
+void PodraceDriveDone(void);
+void PodraceReadEnded(void);
 void PodraceClose(void);
 
 #endif

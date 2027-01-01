@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "alloc.h"
 #include "RealDI.h"
 #include "DI.h"
+#include "Podrace.h"
 
 static struct ipcmessage realdimsg ALIGNED(32);
 static u32 outbuf[8] __attribute__((aligned(32)));
@@ -127,6 +128,7 @@ void RealDI_Update()
 	}
 	if(WaitForRead == 1 && (read32(DIP_CONTROL) & 1) == 0)
 	{
+		PodraceDriveDone();
 		if(read32(DIP_STATUS) & 4)
 			RealDiscError = 1;
 		write32(DIP_STATUS, 0x54); //mask and clear interrupts
@@ -246,6 +248,8 @@ const u8 *ReadRealDisc(u32 *Length, u32 Offset, bool NeedSync)
 	write32(DIP_DMA_ADR, (u32)DISC_DRIVE_BUFFER);
 	write32(DIP_DMA_LEN, TmpLen);
 
+	if(NeedSync)
+		PodraceReadStarted();
 	write32( DIP_CONTROL, 3 );
 	udelay(70);
 
@@ -253,7 +257,7 @@ const u8 *ReadRealDisc(u32 *Length, u32 Offset, bool NeedSync)
 	{
 		WaitForRead = 1;
 		while(WaitForRead == 1)
-			udelay(200);
+			udelay(20); // Podrace: 200 made every read end 0.1 ms later
 	}
 	else
 	{

@@ -372,9 +372,13 @@ int _main( int argc, char *argv[] )
 		if(DI_IRQ == true)
 		{
 			if(DiscCheckAsync())
+			{
 				DIInterrupt();
+				if(DI_IRQ == false)
+					PodraceReadEnded();
+			}
 			else if(!bbaEmuWanted)
-				udelay(200); //let the driver load data
+				udelay(20); //let the driver load data. Podrace: 200 made every read end 0.1 ms later
 		}
 		else if(SaveCard == true) /* DI IRQ indicates we might read async, so dont write at the same time */
 		{

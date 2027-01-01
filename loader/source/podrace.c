@@ -31,7 +31,7 @@ extern FATFS *devices[2];
 
 /** What the screen says, redrawn whole each time. **/
 #define LINES 14
-static char lines[LINES][64];
+static char lines[LINES][96];
 static u32 colors[LINES];
 static int count;
 
@@ -74,7 +74,7 @@ static u8 card_block[8192] ATTRIBUTE_ALIGN(32);
 
 // A save's 64-byte entry in the card's directory, which a GCI file starts with. This libogc only gives
 // it in pieces, and not how many times the save was copied.
-static void directory_entry(u8 *out, const card_dir *dir, const card_stat *stat, const card_file *file)
+static void directory_entry(u8 *out, u8 permissions, const card_stat *stat, const card_file *file)
 {
 	const u16 first = file->iblock, blocks = (u16)(stat->len / 8192u), unused = 0xffff;
 
@@ -88,7 +88,7 @@ static void directory_entry(u8 *out, const card_dir *dir, const card_stat *stat,
 	memcpy(out + 0x2c, &stat->icon_addr, 4);
 	memcpy(out + 0x30, &stat->icon_fmt, 2);
 	memcpy(out + 0x32, &stat->icon_speed, 2);
-	out[0x34] = dir->permissions;
+	out[0x34] = permissions;
 	memcpy(out + 0x36, &first, 2);
 	memcpy(out + 0x38, &blocks, 2);
 	memcpy(out + 0x3a, &unused, 2);
@@ -138,10 +138,14 @@ static void read_slot_a_saves(u16 *out_mbits, u8 **out_data, u32 *out_bytes, u16
 		card_file file;
 		u32 data_len, rec_len;
 		bool read_ok = true;
+		u8 permissions = 0;
 
 		if (memcmp(dir.gamecode, "GL5E", 4) != 0)
 			continue;
 		if (CARD_GetStatus(CARD_SLOTA, (s32)dir.fileno, &entry) != CARD_ERROR_READY)
+			continue;
+		// FindFirst and FindNext leave the directory entry's permissions unset.
+		if (CARD_GetAttributes(CARD_SLOTA, (s32)dir.fileno, &permissions) != CARD_ERROR_READY)
 			continue;
 		if (memcmp(entry.gamecode, "GL5E", 4) != 0 || entry.len == 0 || entry.len % 8192u ||
 			entry.len > 2043u * 8192u)
@@ -171,7 +175,7 @@ static void read_slot_a_saves(u16 *out_mbits, u8 **out_data, u32 *out_bytes, u16
 			buf = next;
 			cap = used + rec_len;
 		}
-		directory_entry(buf + used, &dir, &entry, &file);
+		directory_entry(buf + used, permissions, &entry, &file);
 		for (off = 0; off < data_len; off += 8192u)
 		{
 			if (CARD_Read(&file, card_block, 8192u, off) != CARD_ERROR_READY)
@@ -276,7 +280,7 @@ void PodracePrepare(const u8 *disc)
 	char month[48], stamp[24], path[96];
 	time_t now;
 	struct tm *t;
-	bool ok;
+	bool ok, opened;
 
 	count = 0;
 	if (memcmp(disc, "GL5E4F", 6) || disc[6] || disc[7])
@@ -318,7 +322,7 @@ void PodracePrepare(const u8 *disc)
 	snprintf(path, sizeof(path), "%s/%s_%06u.podrace", month, stamp, (unsigned)run);
 	first = 1 + save_sectors;
 	sector = (Header*)memalign(32, 512);
-	ok = sector && f_open_char(&file, path, FA_WRITE | FA_CREATE_NEW) == FR_OK;
+	ok = opened = sector && f_open_char(&file, path, FA_WRITE | FA_CREATE_NEW) == FR_OK;
 	for (i = 0; i < first && ok; i++)
 	{
 		memset(sector, 0, 512);
@@ -351,8 +355,8 @@ void PodracePrepare(const u8 *disc)
 	}
 	free(saves);
 	free(sector);
-	if (ok)
-		ok = f_close(&file) == FR_OK;
+	if (opened)
+		ok = f_close(&file) == FR_OK && ok;
 	if (!ok)
 		PodraceRefuse("Can't write the recording to the SD card. Is it locked?");
 	FlushDevices();

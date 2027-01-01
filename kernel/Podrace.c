@@ -18,6 +18,7 @@ extern bool DI_IRQ;
 #define STATE ((const PodraceState*)PODRACE_STATE)
 #define LINK ((PodraceLink*)PODRACE_LINK)
 #define RING ((const Block*)PODRACE_RING)
+#define GAME_ENTRY 0x80003100 // GL5E4F revision 0's main.dol
 
 static FIL File;
 static u8 *Sector;
@@ -33,7 +34,8 @@ static u32 Saved, Polled, Starts, Changes;
 #define LOAD_GAP (100 * TICKS_PER_MS) // Reads further apart than this are not one load's.
 #define SEEN_COST 152 // 80 us: DIUpdateRegisters' own wait, and half a turn of the main loop.
 #define POLL_COST 47 // 25 us: half the time between two looks at the drive.
-#define COST_LIMIT (2 * TICKS_PER_MS)
+#define COST_LIMIT (20 * TICKS_PER_MS) // More is the start of the game, which Nintendont slows itself.
+#define READ_LIMIT (10000 * TICKS_PER_MS) // A read that takes longer has failed.
 #define LEAST_HOLD 38 // 20 us
 #define MOST_HOLD (20 * TICKS_PER_MS) // Nothing else in the main loop runs while a read is held.
 
@@ -42,6 +44,8 @@ static bool Reading, ReadTimed, Stalled;
 // What the log says of each load: time in the drive, the game's time between reads, the time reads
 // were held back, and the kernel's cost that no hold could take off.
 static struct { u32 reads, drive, between, held, late, cost; } Load;
+
+static bool Save(void);
 
 static void Tell(u32 Error)
 {
@@ -103,6 +107,12 @@ u32 PodraceEntry(u32 GameEntry)
 		dbgprintf("Podrace: not the game the recorder knows\r\n");
 		return GameEntry;
 	}
+	// A reset goes through the apploader's last part first (0x81300000), which is not a start of the game.
+	if (GameEntry != GAME_ENTRY)
+	{
+		dbgprintf("Podrace: %08X is not the game's start\r\n", GameEntry);
+		return GameEntry;
+	}
 	stubs = PatchCopy(Blank, sizeof(Blank));
 	for (i = 0; i < PODRACE_HOOKS; i++)
 		PatchJmpToMEM2(CODE->hooks[i], stubs + i * 16);
@@ -162,7 +172,7 @@ void PodraceReadEnded(void)
 	ReadEnd = read32(HW_TIMER);
 	StartCost = ReadStart - ReadSeen;
 	EndCost = ReadEnd - DriveEnd + POLL_COST;
-	// A timer that wrapped, or a read of the start of the game that the kernel was slow with.
+	// A timer that wrapped, or a read of the start of the game.
 	if (StartCost > COST_LIMIT || EndCost > COST_LIMIT || DriveEnd < ReadStart)
 	{
 		ReadTimed = false;
@@ -174,17 +184,14 @@ void PodraceReadEnded(void)
 
 void PodraceUpdate(void)
 {
-	const Block *block;
 	u32 produced;
 	bool loading;
-	UINT wrote;
-	s32 res;
 
 	if (!Prepared || TimerDiffTicks(Polled) < 3797) // About 2 ms
 		return;
 	Polled = read32(HW_TIMER);
 	// The SD card holds this loop up for some milliseconds, so it waits for a load to be over.
-	loading = Reading || (ReadTimed && TimerDiffTicks(ReadEnd) < LOAD_GAP);
+	loading = (Reading && TimerDiffTicks(ReadSeen) < READ_LIMIT) || (ReadTimed && TimerDiffTicks(ReadEnd) < LOAD_GAP);
 	if (Load.reads && !Reading && TimerDiffTicks(ReadEnd) > 2000 * TICKS_PER_MS)
 	{
 		dbgprintf("Podrace: load of %u reads: %u ms in the drive, %u ms between, %u ms held, %u ms late, %u us a read, last %u and %u\r\n",
@@ -207,23 +214,34 @@ void PodraceUpdate(void)
 	// A disc read is not to wait for the SD card. While the game loads, let blocks wait too, unless the
 	// recorder is getting far ahead or has been stopped.
 	if (DI_IRQ)
+	{
+		Polled -= 3322; // Look again in a quarter of a millisecond.
 		return;
+	}
 	if ((STATE->busy || loading) && !STATE->stopped && produced - Saved < PODRACE_BLOCKS / 2)
 		return;
 	Stalled = true;
-	block = RING + Saved % PODRACE_BLOCKS;
+	Save();
+}
+
+static bool Save(void)
+{
+	const Block *block = RING + Saved % PODRACE_BLOCKS;
+	UINT wrote;
+	s32 res;
+
 	sync_before_read((void*)block, 512);
 	memcpy(Sector, block, 512);
 	block = (const Block*)Sector;
 	if (block->magic != DATA || block->seq != Saved || block->run != SETUP->run)
 	{
 		Fail("the next block is not in memory", block->seq);
-		return;
+		return false;
 	}
 	if (Saved >= SETUP->limit)
 	{
 		Fail("the recording is full", 0);
-		return;
+		return false;
 	}
 	res = f_write(&File, Sector, 512, &wrote);
 	if (res == FR_OK && wrote != 512)
@@ -233,14 +251,22 @@ void PodraceUpdate(void)
 	if (res != FR_OK)
 	{
 		Fail("can't write to the SD card", res);
-		return;
+		return false;
 	}
 	++Saved;
 	Tell(0);
+	return true;
 }
 
 void PodraceClose(void)
 {
+	// The console is going off or back to the menu: keep the blocks that were waiting for a load to end.
+	if (Writing)
+	{
+		sync_before_read((void*)PODRACE_STATE, sizeof(PodraceState));
+		while (Writing && STATE->produced != Saved && STATE->produced - Saved <= PODRACE_BLOCKS)
+			Save();
+	}
 	if (Writing)
 		f_close(&File);
 	Writing = false;

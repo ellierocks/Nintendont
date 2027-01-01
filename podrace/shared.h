@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Memory that the loader, the kernel and the recorder inside the game share. It is in the Wii's
-// second block of memory, which the game cannot see, in the part Nintendont keeps for caching a disc
-// image. With the real disc that part is unused.
+// second block of memory, which the game cannot see, in a part Nintendont leaves unused when it
+// plays the real disc.
 //
 // The kernel reads and writes it at these addresses. The PowerPC adds 0x80000000, or 0xC0000000 to
 // go around its cache. Each side flushes what it writes, and no cache line is written by both.

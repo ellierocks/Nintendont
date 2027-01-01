@@ -15,7 +15,8 @@ enum
   CARD_FLAG_PROBED = 1,
   FAST_PADS = 2,  // In card_flags too: controllers were sampled every millisecond.
   NO_MOVIE = 4,   // In a block's flags: the title screen's movie can't play.
-  WII_MODE = 8    // In card_flags: the game ran in Wii mode, from this Nintendont.
+  WII_MODE = 8,   // In card_flags: the game ran in Wii mode, from this Nintendont.
+  SLOW_READS = 16 // In card_flags, in Wii mode: disc reads went through Nintendont's read thread.
 };
 // Every time in a recording is in ticks of the GameCube's time base, 40500000 a second. In Wii mode
 // the time base runs at 60750000, a quarter of the faster bus, so what is read from it is scaled.
@@ -33,7 +34,12 @@ typedef struct
   uint8_t drive_date[4];
   uint32_t frames_60;
   uint32_t recorder;
-  uint8_t reserved[448];
+  // The Gecko codes that were on, as the text of a codes.ini with only those in it, in the sectors
+  // after the saves'. The blocks come after both.
+  uint16_t code_sectors;
+  uint16_t unused;
+  uint32_t code_bytes;
+  uint8_t reserved[440];
 } Header;
 _Static_assert(sizeof(Header) == 512, "header sector size");
 

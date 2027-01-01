@@ -119,8 +119,20 @@ void DIUnregister(void)
 	DI_MessageHeap = NULL;
 }
 
+// Podrace: the read the main loop is running itself (RealDI_DirectStart).
+static u32 DirectBuffer, DirectOffset, DirectLength;
+
 bool DiscCheckAsync( void )
 {
+	if(RealDI_DirectBusy())
+	{
+		if(!RealDI_DirectDone())
+			return false;
+		// What the read thread does after its copy.
+		DoPatches((char*)DirectBuffer, DirectLength, DirectOffset);
+		ReadSpeed_Setup(DirectOffset, DirectLength);
+		return true;
+	}
 	if(RealDiscCMD)
 		RealDI_Update();
 	return (DI_CallbackMsg.result == 0);
@@ -760,7 +772,21 @@ void DIUpdateRegisters( void )
 						else
 						{
 							PodraceReadSeen();
-							DiscReadAsync(Buffer, Offset, Length, 0);
+							if(PodraceDirect())
+							{
+								DIFinishAsync(); //if something is still running
+								if(RealDI_DirectStart(Buffer, Offset, Length))
+								{
+									DirectBuffer = Buffer;
+									DirectOffset = Offset;
+									DirectLength = Length;
+									PodraceReadDirect();
+								}
+								else
+									DiscReadAsync(Buffer, Offset, Length, 0);
+							}
+							else
+								DiscReadAsync(Buffer, Offset, Length, 0);
 							ReadSpeed_Start();
 						}
 					}

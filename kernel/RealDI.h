@@ -29,5 +29,10 @@ void RealDI_Identify(bool NeedsGC);
 bool RealDI_NewDisc();
 void ClearRealDiscBuffer(void);
 const u8 *ReadRealDisc(u32 *Length, u32 Offset, bool NeedSync);
+// Podrace: a read that the drive puts straight into the game's memory, which the main loop starts
+// and watches itself. Start is false if this read has to go the usual way.
+bool RealDI_DirectStart(u32 Buffer, u32 Offset, u32 Length);
+bool RealDI_DirectBusy(void);
+bool RealDI_DirectDone(void);
 
 #endif

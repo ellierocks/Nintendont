@@ -377,7 +377,7 @@ int _main( int argc, char *argv[] )
 				if(DI_IRQ == false)
 					PodraceReadEnded();
 			}
-			else if(!bbaEmuWanted)
+			else if(!bbaEmuWanted && !PodraceHot())
 				udelay(20); //let the driver load data. Podrace: 200 made every read end 0.1 ms later
 		}
 		else if(SaveCard == true) /* DI IRQ indicates we might read async, so dont write at the same time */
@@ -399,7 +399,12 @@ int _main( int argc, char *argv[] )
 		}
 		else /* No device I/O so make sure this stays updated */
 			GetCurrentTime();
-		udelay(20); //wait for other threads
+		// Podrace: udelay makes a timer and waits for its message, which takes far longer than it is
+		// asked to. While reads follow one another the loop only lets the other threads in.
+		if(PodraceHot())
+			thread_yield_now();
+		else
+			udelay(20); //wait for other threads
 
 		if( WaitForRealDisc == 1 )
 		{

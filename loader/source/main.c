@@ -723,6 +723,8 @@ int main(int argc, char **argv)
 	ncfg->MemCardBlocks = 0x2;
 	strcpy(ncfg->GamePath, "di");
 	ReconfigVideo(rmode);
+	// Podrace: its own menu, for Gecko codes and how the app runs.
+	PodraceMenu();
 	UseSD = (ncfg->Config & NIN_CFG_USB) == 0;
 
 	bool progressive = (CONF_GetProgressiveScan() > 0) && VIDEO_HaveComponentCable();

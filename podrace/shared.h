@@ -19,6 +19,8 @@
 #define PODRACE_END (PODRACE_RING + PODRACE_BLOCKS * 512)
 
 #define PODRACE_MAGIC 0x504f4452u  // PODR
+// PodraceSetup's options.
+#define PODRACE_DIRECT 1u  // The drive reads straight into the game's memory, as on a GameCube
 #define PODRACE_HOOKS 4
 
 // The start of resident.bin.
@@ -36,7 +38,8 @@ typedef struct
   uint32_t run, started;
   uint32_t first;  // The file's sector that block 0 goes to, after the header and the saves
   uint32_t limit;  // How many blocks the file has room for
-  char path[108];  // On the SD card, from its root
+  uint32_t options;
+  char path[104];  // On the SD card, from its root
 } PodraceSetup;
 _Static_assert(sizeof(PodraceSetup) == 128, "four cache lines");
 

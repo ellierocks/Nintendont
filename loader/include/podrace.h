@@ -5,6 +5,12 @@
 #include <gctypes.h>
 
 /**
+ * Let the player turn Gecko codes on and change how the app runs, then set Nintendont up for what
+ * was chosen. Needs the SD card and the controllers.
+ */
+void PodraceMenu(void);
+
+/**
  * Get the recording ready: its file on the SD card, and the recorder for the game.
  * Does not return if there can be no recording, as the game is not to be played without one.
  * @param disc The first 8 bytes of the disc.

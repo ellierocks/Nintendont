@@ -4,13 +4,14 @@ This fork of [Nintendont](https://github.com/FIX94/Nintendont) starts the origin
 (`GL5E4F`, revision 0) in Wii mode and records the run for [Podrace](https://github.com/ellierocks/podrace), in the
 format its `podrace.dol` writes on a GameCube. The branch `podrace` holds it; `master` follows Nintendont.
 
-It is experimental. Nothing here has run on a Wii or been compared with a GameCube yet.
+It is experimental. It has started the game and recorded a run on one Wii. The first recording's loads were 3 to 8%
+slower than `podrace.dol`'s on the same Wii; the change made for that (see [Loads](#loads)) has not been measured.
 
 ## What is different from Nintendont
 
-- **No menu and no settings.** It starts the disc in the drive, with the memory card in slot A, the console's own
-  controller ports and no cheats or video changes. It refuses any other disc, and it refuses to start without an SD
-  card to record on.
+- **Its own menu** (see [The menu](#the-menu)) in place of Nintendont's, and none of Nintendont's settings. It
+  starts the disc in the drive, with the memory card in slot A, the console's own controller ports and no video
+  changes. It refuses any other disc, and it refuses to start without an SD card to record on.
 - **A recorder inside the game** ([resident.c](resident.c)), the one from `podrace.dol`. The loader copies it into
   memory the game can't see. The kernel sends the game's start through it, and it hooks the game's controller read.
 - **The kernel writes the recording** ([kernel/Podrace.c](../kernel/Podrace.c)). The recorder fills 512-byte blocks in
@@ -25,6 +26,20 @@ It is experimental. Nothing here has run on a Wii or been compared with a GameCu
 Times in a recording are in the GameCube's ticks, so Podrace's tools read it as they read any other. The header's
 `WII_MODE` flag says where it came from.
 
+## The menu
+
+The app opens on a menu. Start begins the game with what the menu shows; the choices are kept in `podrace/wii.ini` on
+the SD card.
+
+- **Codes.** Podrace's own Gecko codes ([codes.ini](codes.ini), a copy of `Launcher/podrace/assets/codes.ini`), each
+  off until it is turned on. A `podrace/codes.ini` on the SD card replaces the list. The loader writes the codes that
+  are on to `podrace/wii.gct` for Nintendont's code handler, which runs them after each controller read and thread
+  wake, not once a frame as Dolphin does. The recording has them too: its header's `code_sectors` and `code_bytes`,
+  and after the saves a `codes.ini` with only those codes, as Podrace writes one for a run.
+- **Disc reads.** Straight to the game, or through Nintendont's read thread (`SLOW_READS` in the header).
+- **Log for troubleshooting.** `ndebug.log` at the root of the SD card. Nintendont writes some hundreds of lines
+  each time the game starts or resets, which takes a few seconds.
+
 ## Loads
 
 A load is the drive's time and, between reads, the game's own. Two things differ from a GameCube, in opposite
@@ -34,22 +49,28 @@ directions:
 - **Nintendont's kernel stands between the game and the drive.** It sees a read a little after the game asks, and
   tells the game a little after the drive is done.
 
-The kernel corrects both at the one place that sets the pace, the moment the drive gets a read. It holds each read
+Nintendont's own way costs far more than the processor wins. Its main loop hands each read to a thread, the two wait
+on each other with a timer that takes several times what it is asked for, and the data is read into the kernel's
+memory and copied to the game's. The first recording's log put that at 0.69 ms a read, and its loads came out 3 to 8%
+slower than `podrace.dol`'s on the same Wii.
+
+So once the game has started, the main loop runs a read itself ([RealDI_DirectStart](../kernel/RealDI.c)): it tells
+the drive to write straight into the game's memory, as a GameCube's drive does, and while reads follow one another it
+goes round without its waits. The start of the game, the lowest memory and anything the drive can't write to directly
+still go Nintendont's way.
+
+What is left is corrected at the one place that sets the pace, the moment the drive gets a read. Each read is held
 back by half the time the game took since the last one ended, less what the kernel has cost since the drive finished
-that one. The drive then gets its reads when a GameCube would send them, and reads ahead as it would there. Reads over
-100 ms apart are not one load's and are never held. Two of Nintendont's waits of 0.2 ms are 0.02 ms here, so that the
-cost is small enough to take off.
+that one. Where the kernel cost more than that, the load is late, and later reads are held less until it has caught
+up. Reads over 100 ms apart are not one load's and are never held.
 
-Where the game's time between two reads is under twice the kernel's cost, the read can only go late. That matters
-only while the drive has the data ready; while the game waits for the drive, it is the drive that sets the time.
+After each load the log has a line like
 
-Nothing says yet how close this comes. After each load the log has a line like
+    Podrace: load of 517 reads, 517 direct: 2100 ms in the drive, 70 between, 12 held, 3 late, 0 owed, a read 6 us to start and 30 to end, a turn 18 us
 
-    Podrace: load of 517 reads: 2100 ms in the drive, 70 ms between, 12 ms held, 90 ms late, 260 us a read, last 150 and 110
-
-with the time reads were held, the time they went late, and the kernel's cost for a read (the last one's before and
-after the drive). The test is `load-times.py compare` in Podrace, with recordings that `podrace.dol` made on the same
-Wii as the reference.
+with the time reads were held, the time they went late and how much of that was never made up, the kernel's cost
+before and after the drive, and how long the main loop takes to go round. The test is `load-times.py verify` in
+Podrace, which compares a recording with ones `podrace.dol` made on the same Wii.
 
 ## Building
 
@@ -59,5 +80,5 @@ It needs podman or docker. The result is `podrace/out/apps/podrace`, to copy int
 builds with the compilers of 2019, so [Containerfile](Containerfile) takes those from an archive and checks their
 hashes.
 
-With logging on, as it is for now, the kernel writes `ndebug.log` at the root of the SD card. Lines that start
-`Podrace:` say whether the recorder got into the game, what stopped a recording and what each load took.
+With the log on, lines that start `Podrace:` say whether the recorder got into the game, what stopped a recording
+and what each load took.

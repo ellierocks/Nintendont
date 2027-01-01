@@ -209,10 +209,29 @@ static void read_slot_a_saves(u16 *out_mbits, u8 **out_data, u32 *out_bytes, u16
 }
 
 /** The SD card. **/
+// What FatFs said of the last thing that failed, shown with the refusal: nothing else can say why
+// on a Wii.
+static FRESULT sd_error;
+
+static bool sd_ok(FRESULT res)
+{
+	if (res != FR_OK)
+		sd_error = res;
+	return res == FR_OK;
+}
+
+static void refuse_sd(const char *why) __attribute__((noreturn));
+static void refuse_sd(const char *why)
+{
+	char line[96];
+	snprintf(line, sizeof(line), "%s (SD error %d)", why, (int)sd_error);
+	PodraceRefuse(line);
+}
+
 static bool mkdir_ok(const char *path)
 {
 	FRESULT res = f_mkdir_char(path);
-	return res == FR_OK || res == FR_EXIST;
+	return res == FR_EXIST || sd_ok(res);
 }
 
 // The highest run number among the recordings on the card, which are
@@ -223,7 +242,7 @@ static bool last_run(u32 *run)
 	FILINFO info;
 	char folder[64];
 
-	if (f_opendir_char(&root, ROOT) != FR_OK)
+	if (!sd_ok(f_opendir_char(&root, ROOT)))
 		return false;
 	while (f_readdir(&root, &info) == FR_OK && info.fname[0])
 	{
@@ -233,7 +252,7 @@ static bool last_run(u32 *run)
 		if (strlen(name) != 7 || name[4] != '-' || strspn(name, "0123456789-") != 7)
 			continue;
 		snprintf(folder, sizeof(folder), ROOT "/%s", name);
-		if (f_opendir_char(&month, folder) != FR_OK)
+		if (!sd_ok(f_opendir_char(&month, folder)))
 		{
 			f_closedir(&root);
 			return false;
@@ -293,9 +312,9 @@ void PodracePrepare(const u8 *disc)
 	if (!devices[DEV_SD])
 		PodraceRefuse("No SD card. The recording goes on the card in the front slot.");
 	if (!mkdir_ok("sd:/podrace") || !mkdir_ok(ROOT) || !last_run(&run))
-		PodraceRefuse("Can't read podrace/replays on the SD card.");
-	if (f_getfree(sd, &clusters, &fs) != FR_OK)
-		PodraceRefuse("Can't tell how much room the SD card has.");
+		refuse_sd("Can't read podrace/replays on the SD card.");
+	if (!sd_ok(f_getfree(sd, &clusters, &fs)))
+		refuse_sd("Can't tell how much room the SD card has.");
 	free_mb = (u32)((u64)clusters * fs->csize * fs->ssize >> 20);
 	// A minute of play takes some 25 KiB, resets and all.
 	if (free_mb < 17)
@@ -314,7 +333,7 @@ void PodracePrepare(const u8 *disc)
 	strftime(month, sizeof(month), ROOT "/%Y-%m", t);
 	strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", t);
 	if (!mkdir_ok(month))
-		PodraceRefuse("Can't make this month's folder on the SD card.");
+		refuse_sd("Can't make this month's folder on the SD card.");
 
 	read_slot_a_saves(&card_mbits, &saves, &save_bytes, &save_sectors);
 
@@ -322,7 +341,7 @@ void PodracePrepare(const u8 *disc)
 	snprintf(path, sizeof(path), "%s/%s_%06u.podrace", month, stamp, (unsigned)run);
 	first = 1 + save_sectors;
 	sector = (Header*)memalign(32, 512);
-	ok = opened = sector && f_open_char(&file, path, FA_WRITE | FA_CREATE_NEW) == FR_OK;
+	ok = opened = sector && sd_ok(f_open_char(&file, path, FA_WRITE | FA_CREATE_NEW));
 	for (i = 0; i < first && ok; i++)
 	{
 		memset(sector, 0, 512);
@@ -351,14 +370,14 @@ void PodracePrepare(const u8 *disc)
 			u32 left = off < save_bytes ? save_bytes - off : 0;
 			memcpy(sector, saves + off, left > 512u ? 512u : left);
 		}
-		ok = f_write(&file, sector, 512, &wrote) == FR_OK && wrote == 512;
+		ok = sd_ok(f_write(&file, sector, 512, &wrote)) && wrote == 512;
 	}
 	free(saves);
 	free(sector);
 	if (opened)
-		ok = f_close(&file) == FR_OK && ok;
+		ok = sd_ok(f_close(&file)) && ok;
 	if (!ok)
-		PodraceRefuse("Can't write the recording to the SD card. Is it locked?");
+		refuse_sd("Can't write the recording to the SD card. Is it locked?");
 	FlushDevices();
 
 	// The recorder, and what it and the kernel need to know.

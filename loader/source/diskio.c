@@ -179,6 +179,15 @@ DRESULT disk_ioctl (
 			ret = RES_OK;
 			break;
 
+		case CTRL_SYNC:
+			// Podrace: FatFs asks for this at the end of every f_close, f_sync and f_mkdir, and
+			// reports a disk error unless it succeeds. Writes wait in the cache until then.
+			if (!disk_isInit[pdrv] || !cache[pdrv])
+				ret = RES_NOTRDY;
+			else
+				ret = _FAT_cache_flush(cache[pdrv]) ? RES_OK : RES_ERROR;
+			break;
+
 		case GET_SECTOR_COUNT:
 			// TODO?
 			break;

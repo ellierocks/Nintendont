@@ -34,9 +34,13 @@ static u32 Saved, Polled, Starts, Changes;
 // less until it has caught up. Times are in HW_TIMER ticks.
 #define TICKS_PER_MS 1898
 // Reads further apart than this are not one load's, unless the game's loader was busy all through
-// the pause: then the pause is the game working on what it read, up to LONG_GAP.
+// the pause: then the pause is the game working on what it read, up to LONG_GAP. What such a pause
+// has over LOAD_GAP is held for a tenth, not half: the third recording's Diner, with two of them
+// that came to 593 ms, was 10 frames in 172 too slow at half, and the second's as much too fast
+// with none of it held.
 #define LOAD_GAP (100 * TICKS_PER_MS)
 #define LONG_GAP (1500 * TICKS_PER_MS)
+#define LONG_SHARE 10
 #define SEEN_COST 152 // 80 us: DIUpdateRegisters' own wait, and half a turn of the main loop.
 #define POLL_COST 47 // 25 us: half the time between two looks at the drive.
 #define TURN_COST 19 // 10 us: half a turn of the main loop without its waits, until it is measured.
@@ -65,7 +69,7 @@ static struct { u32 reads, direct, drive, between, held, late, start, end; } Loa
 // to a frame late, its first read and the end of its last, and how many pauses between its reads
 // were under 50 us, 200 us, 1 ms, 10 ms and 100 ms, or longer.
 #define PIECES 16
-typedef struct { u32 reads, began, ended, first, last, drive, between, held, pauses[6], longs; } Piece;
+typedef struct { u32 reads, began, ended, first, last, drive, between, held, pauses[6], longs, longest; } Piece;
 static Piece Now, Done[PIECES];
 static u32 DoneCount;
 static bool InPiece;
@@ -183,14 +187,19 @@ void PodraceReadSeen(void)
 		seen = HalfTurn();
 		cost = seen + StartCost + EndCost;
 		gap = gap > seen ? gap - seen : 0;
-		want = gap / 2; // How much longer a GameCube would have taken to ask
+		// How much longer a GameCube would have taken to ask.
+		want = gap < LOAD_GAP ? gap / 2 : LOAD_GAP / 2 + (gap - LOAD_GAP) / LONG_SHARE;
 		if (InPiece)
 		{
 			Now.between += gap;
 			Now.pauses[gap < 95 ? 0 : gap < 380 ? 1 : gap < TICKS_PER_MS ? 2 : gap < 10 * TICKS_PER_MS ? 3 :
 				gap < LOAD_GAP ? 4 : 5]++;
 			if (gap >= LOAD_GAP)
+			{
 				Now.longs += gap;
+				if (gap > Now.longest)
+					Now.longest = gap;
+			}
 		}
 		Load.reads++;
 		Load.between += gap;
@@ -345,11 +354,11 @@ void PodraceUpdate(void)
 		for (i = 0; i < DoneCount; i++)
 		{
 			const Piece *p = &Done[i];
-			dbgprintf("Podrace: busy %u ms, %u before its %u reads and %u after: %u in the drive, %u between, %u held, pauses %u %u %u %u %u %u, the long ones %u ms\r\n",
+			dbgprintf("Podrace: busy %u ms, %u before its %u reads and %u after: %u in the drive, %u between, %u held, pauses %u %u %u %u %u %u, the long ones %u ms and the longest %u\r\n",
 				(p->ended - p->began) / TICKS_PER_MS, p->reads ? (p->first - p->began) / TICKS_PER_MS : 0, p->reads,
 				p->reads ? (p->ended - p->last) / TICKS_PER_MS : 0, p->drive / TICKS_PER_MS,
 				p->between / TICKS_PER_MS, p->held / TICKS_PER_MS, p->pauses[0], p->pauses[1], p->pauses[2],
-				p->pauses[3], p->pauses[4], p->pauses[5], p->longs / TICKS_PER_MS);
+				p->pauses[3], p->pauses[4], p->pauses[5], p->longs / TICKS_PER_MS, p->longest / TICKS_PER_MS);
 		}
 		DoneCount = 0;
 		Stalled = true;

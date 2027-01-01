@@ -119,11 +119,23 @@ void DIUnregister(void)
 	DI_MessageHeap = NULL;
 }
 
-// Podrace: the read the main loop is running itself (RealDI_DirectStart).
+// Podrace: the read the main loop is running itself (RealDI_DirectStart), or is holding back first.
 static u32 DirectBuffer, DirectOffset, DirectLength;
+static bool DirectWaiting;
+static void DiscReadAsync(u32 Buffer, u32 Offset, u32 Length, u32 Mode);
 
 bool DiscCheckAsync( void )
 {
+	if(DirectWaiting)
+	{
+		if(PodraceHolding())
+			return false;
+		DirectWaiting = false;
+		if(RealDI_DirectStart(DirectBuffer, DirectOffset, DirectLength))
+			PodraceReadDirect();
+		else
+			DiscReadAsync(DirectBuffer, DirectOffset, DirectLength, 0);
+	}
 	if(RealDI_DirectBusy())
 	{
 		if(!RealDI_DirectDone())
@@ -775,15 +787,11 @@ void DIUpdateRegisters( void )
 							if(PodraceDirect())
 							{
 								DIFinishAsync(); //if something is still running
-								if(RealDI_DirectStart(Buffer, Offset, Length))
-								{
-									DirectBuffer = Buffer;
-									DirectOffset = Offset;
-									DirectLength = Length;
-									PodraceReadDirect();
-								}
-								else
-									DiscReadAsync(Buffer, Offset, Length, 0);
+								DirectBuffer = Buffer;
+								DirectOffset = Offset;
+								DirectLength = Length;
+								DirectWaiting = true;
+								DiscCheckAsync(); //starts it now unless it is held back
 							}
 							else
 								DiscReadAsync(Buffer, Offset, Length, 0);

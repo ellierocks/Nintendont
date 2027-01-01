@@ -33,26 +33,42 @@ static u32 Saved, Polled, Starts, Changes;
 // has cost already. Where the kernel cost more than that, the load is late, and later reads are held
 // less until it has caught up. Times are in HW_TIMER ticks.
 #define TICKS_PER_MS 1898
-#define LOAD_GAP (100 * TICKS_PER_MS) // Reads further apart than this are not one load's.
+// Reads further apart than this are not one load's, unless the game's loader was busy all through
+// the pause: then the pause is the game working on what it read, up to LONG_GAP.
+#define LOAD_GAP (100 * TICKS_PER_MS)
+#define LONG_GAP (1500 * TICKS_PER_MS)
 #define SEEN_COST 152 // 80 us: DIUpdateRegisters' own wait, and half a turn of the main loop.
 #define POLL_COST 47 // 25 us: half the time between two looks at the drive.
 #define TURN_COST 19 // 10 us: half a turn of the main loop without its waits, until it is measured.
 #define COST_LIMIT (20 * TICKS_PER_MS) // More is the start of the game, which Nintendont slows itself.
 #define READ_LIMIT (10000 * TICKS_PER_MS) // A read that takes longer has failed.
 #define LEAST_HOLD 19 // 10 us
-#define MOST_HOLD (20 * TICKS_PER_MS) // Nothing else in the main loop runs while a read is held.
+#define SPIN_HOLD (TICKS_PER_MS / 2) // A hold this long or longer is waited out by the main loop's turns.
+#define MOST_HOLD (20 * TICKS_PER_MS) // Where it can't be: nothing else in the main loop runs meanwhile.
 #define HOT_GAP (2 * TICKS_PER_MS) // How long after a read the main loop goes on without its waits.
 
 static u32 ReadSeen, ReadStart, DriveEnd, ReadEnd, StartCost, EndCost, Debt;
 static bool Reading, ReadTimed, Stalled;
-// Reads that the main loop runs itself (RealDI_DirectStart): whether they are wanted, whether the
-// game has started, whether this read and the last are such, and how long a turn of the main loop
-// takes while they follow one another.
-static bool DirectWanted, Booted, Direct, LastDirect, WasHot, Held;
+// A read the main loop is holding back over its turns (PodraceHolding), from when and for how long.
+static bool Holding;
+static u32 HoldFrom, HoldTicks;
+// Reads that the main loop runs itself (RealDI_DirectStart): whether the game has started, whether
+// this read and the last are such, and how long a turn of the main loop takes while they follow one
+// another.
+static bool Booted, Direct, LastDirect, WasHot, Held;
 static u32 LastTurn, TurnTicks, Turns;
 // What the log says of each load: time in the drive, the game's time between reads, the time reads
 // were held back, and the kernel's cost that no hold could take off.
 static struct { u32 reads, direct, drive, between, held, late, start, end; } Load;
+// The same for each stretch the game's loader was busy in, which is what Podrace's load check
+// compares (Tools/podrace/compare_loads.py, work): when it began and ended, as this loop saw it up
+// to a frame late, its first read and the end of its last, and how many pauses between its reads
+// were under 50 us, 200 us, 1 ms, 10 ms and 100 ms, or longer.
+#define PIECES 16
+typedef struct { u32 reads, began, ended, first, last, drive, between, held, pauses[6], longs; } Piece;
+static Piece Now, Done[PIECES];
+static u32 DoneCount;
+static bool InPiece;
 
 static bool Save(void);
 
@@ -93,7 +109,6 @@ void PodraceInit(void)
 		else
 			res = f_lseek(&File, f_size(&File));
 	}
-	DirectWanted = (SETUP->options & PODRACE_DIRECT) != 0;
 	dbgprintf("Podrace: run %u in %s, options %X\r\n", SETUP->run, SETUP->path, SETUP->options);
 	if (res != FR_OK)
 	{
@@ -153,17 +168,30 @@ static void Wait(u32 from, u32 ticks)
 void PodraceReadSeen(void)
 {
 	u32 now, gap, seen, cost, want, pay, hold = 0;
+	bool within, later = false;
 
 	if (!Prepared)
 		return;
 	now = read32(HW_TIMER);
 	gap = TimerDiffTicks(ReadEnd);
-	if (ReadTimed && !Stalled && gap < LOAD_GAP)
+	// The game's loader has been busy since before the last read ended.
+	within = InPiece && TimerDiffTicks(Now.began) > gap;
+	if (InPiece && !Now.reads++)
+		Now.first = now;
+	if (ReadTimed && !Stalled && gap < (within ? LONG_GAP : LOAD_GAP))
 	{
 		seen = HalfTurn();
 		cost = seen + StartCost + EndCost;
 		gap = gap > seen ? gap - seen : 0;
 		want = gap / 2; // How much longer a GameCube would have taken to ask
+		if (InPiece)
+		{
+			Now.between += gap;
+			Now.pauses[gap < 95 ? 0 : gap < 380 ? 1 : gap < TICKS_PER_MS ? 2 : gap < 10 * TICKS_PER_MS ? 3 :
+				gap < LOAD_GAP ? 4 : 5]++;
+			if (gap >= LOAD_GAP)
+				Now.longs += gap;
+		}
 		Load.reads++;
 		Load.between += gap;
 		Load.start += StartCost;
@@ -180,12 +208,18 @@ void PodraceReadSeen(void)
 			Debt += cost - want;
 			Load.late += cost - want;
 		}
-		if (hold > MOST_HOLD)
+		// A long hold is left to the main loop, which goes on with everything else meanwhile. Only
+		// a read it runs itself can start later than here.
+		later = hold >= SPIN_HOLD && PodraceDirect();
+		if (!later && hold > MOST_HOLD)
 			hold = MOST_HOLD;
-		if (hold >= LEAST_HOLD)
+		if (!later && hold >= LEAST_HOLD)
 		{
 			Wait(now, hold);
-			Load.held += TimerDiffTicks(now);
+			hold = TimerDiffTicks(now);
+			Load.held += hold;
+			if (InPiece)
+				Now.held += hold;
 			Held = true;
 		}
 	}
@@ -194,12 +228,33 @@ void PodraceReadSeen(void)
 	Stalled = false;
 	Reading = true;
 	Direct = false;
-	ReadSeen = ReadStart = DriveEnd = read32(HW_TIMER);
+	Holding = later;
+	if (later)
+	{
+		HoldFrom = now;
+		HoldTicks = hold;
+		ReadSeen = ReadStart = DriveEnd = now + hold; // What the drive is told after that is the kernel's cost.
+	}
+	else
+		ReadSeen = ReadStart = DriveEnd = read32(HW_TIMER);
+}
+
+bool PodraceHolding(void)
+{
+	if (!Holding)
+		return false;
+	if (TimerDiffTicks(HoldFrom) < HoldTicks)
+		return true;
+	Holding = false;
+	Load.held += HoldTicks;
+	if (InPiece)
+		Now.held += HoldTicks;
+	return false;
 }
 
 bool PodraceDirect(void)
 {
-	return Prepared && DirectWanted && Booted;
+	return Prepared && Booted;
 }
 
 void PodraceReadDirect(void)
@@ -210,10 +265,10 @@ void PodraceReadDirect(void)
 
 bool PodraceHot(void)
 {
-	if (!Prepared || !DirectWanted)
+	if (!Prepared)
 		return false;
 	if (Reading)
-		return Direct;
+		return Direct || Holding;
 	return LastDirect && ReadTimed && TimerDiffTicks(ReadEnd) < HOT_GAP;
 }
 
@@ -243,13 +298,18 @@ void PodraceReadEnded(void)
 		return;
 	}
 	Load.drive += DriveEnd - ReadStart;
+	if (InPiece)
+	{
+		Now.drive += DriveEnd - ReadStart;
+		Now.last = ReadEnd;
+	}
 	ReadTimed = true;
 }
 
 void PodraceUpdate(void)
 {
-	u32 produced, now;
-	bool loading, hot;
+	u32 produced, now, i;
+	bool loading, hot, busy;
 
 	if (!Prepared)
 		return;
@@ -268,7 +328,7 @@ void PodraceUpdate(void)
 		return;
 	Polled = now;
 	// The SD card holds this loop up for some milliseconds, so it waits for a load to be over.
-	loading = (Reading && TimerDiffTicks(ReadSeen) < READ_LIMIT) || (ReadTimed && TimerDiffTicks(ReadEnd) < LOAD_GAP);
+	loading = Holding || (Reading && TimerDiffTicks(ReadSeen) < READ_LIMIT) || (ReadTimed && TimerDiffTicks(ReadEnd) < LOAD_GAP);
 	if (Load.reads && !Reading && TimerDiffTicks(ReadEnd) > 2000 * TICKS_PER_MS)
 	{
 		dbgprintf("Podrace: load of %u reads, %u direct: %u ms in the drive, %u between, %u held, %u late, %u owed, a read %u us to start and %u to end, a turn %u us\r\n",
@@ -282,10 +342,35 @@ void PodraceUpdate(void)
 			Turns /= 4;
 		}
 		memset32(&Load, 0, sizeof(Load));
+		for (i = 0; i < DoneCount; i++)
+		{
+			const Piece *p = &Done[i];
+			dbgprintf("Podrace: busy %u ms, %u before its %u reads and %u after: %u in the drive, %u between, %u held, pauses %u %u %u %u %u %u, the long ones %u ms\r\n",
+				(p->ended - p->began) / TICKS_PER_MS, p->reads ? (p->first - p->began) / TICKS_PER_MS : 0, p->reads,
+				p->reads ? (p->ended - p->last) / TICKS_PER_MS : 0, p->drive / TICKS_PER_MS,
+				p->between / TICKS_PER_MS, p->held / TICKS_PER_MS, p->pauses[0], p->pauses[1], p->pauses[2],
+				p->pauses[3], p->pauses[4], p->pauses[5], p->longs / TICKS_PER_MS);
+		}
+		DoneCount = 0;
 		Stalled = true;
 	}
 	sync_before_read((void*)PODRACE_STATE, sizeof(PodraceState));
 	Booted = STATE->booted != 0;
+	// The game's loader starts or ends a stretch of work.
+	busy = STATE->busy != 0;
+	if (busy && !InPiece)
+	{
+		memset32(&Now, 0, sizeof(Now));
+		Now.began = now;
+		InPiece = true;
+	}
+	else if (!busy && InPiece)
+	{
+		Now.ended = now;
+		InPiece = false;
+		if (DoneCount < PIECES)
+			memcpy(&Done[DoneCount++], &Now, sizeof(Now));
+	}
 	if (!loading && (STATE->patched != Changes || STATE->boot + STATE->booted != Starts))
 	{
 		Changes = STATE->patched;

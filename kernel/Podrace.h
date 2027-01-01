@@ -20,6 +20,8 @@ void PodraceReadEnded(void);
 // Whether reads may go straight from the drive to the game's memory (RealDI_DirectStart), and that
 // the one just seen does.
 bool PodraceDirect(void);
+// Whether the read just seen is still being held back. The main loop asks each turn until it is not.
+bool PodraceHolding(void);
 void PodraceReadDirect(void);
 // Reads are following one another, so the main loop should not wait between its turns.
 bool PodraceHot(void);

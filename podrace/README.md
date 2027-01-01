@@ -41,7 +41,6 @@ the SD card.
   a press shows up to a frame sooner. It is Podrace's own V-sync move (`Data/Sys/Orca/GL5E4F.patches`, and
   `LSW1.md`, "Input latency"). In Podrace the emulator shows a frame whole; on a real screen the copy lands in the
   middle of a picture being shown, so it can tear. The log's "changes made" has 80 when it went in.
-- **Disc reads.** Straight to the game, or through Nintendont's read thread (`SLOW_READS` in the header).
 - **Log for troubleshooting.** `ndebug.log` at the root of the SD card. Nintendont writes some hundreds of lines
   each time the game starts or resets, which takes a few seconds.
 
@@ -57,7 +56,8 @@ directions:
 Nintendont's own way costs far more than the processor wins. Its main loop hands each read to a thread, the two wait
 on each other with a timer that takes several times what it is asked for, and the data is read into the kernel's
 memory and copied to the game's. The first recording's log put that at 0.69 ms a read, and its loads came out 3 to 8%
-slower than `podrace.dol`'s on the same Wii.
+slower than `podrace.dol`'s on the same Wii. The first builds could still be set to read that way, which their
+recordings say with `SLOW_READS` in the header.
 
 So once the game has started, the main loop runs a read itself ([RealDI_DirectStart](../kernel/RealDI.c)): it tells
 the drive to write straight into the game's memory, as a GameCube's drive does, and while reads follow one another it
@@ -67,14 +67,29 @@ still go Nintendont's way.
 What is left is corrected at the one place that sets the pace, the moment the drive gets a read. Each read is held
 back by half the time the game took since the last one ended, less what the kernel has cost since the drive finished
 that one. Where the kernel cost more than that, the load is late, and later reads are held less until it has caught
-up. Reads over 100 ms apart are not one load's and are never held.
+up. A hold of half a millisecond or more is not waited out on the spot: the main loop keeps the read and goes on
+turning until it is due.
+
+Reads over 100 ms apart are not one load's and are not held, unless the game's loader was busy all through the
+pause. Then the pause is the game working on what it has read, and the next read is held for half of it like any
+other, up to a pause of 1.5 seconds. The second recording showed the need: every piece of its loads matched
+`podrace.dol`'s but the Diner's longest, which was 10 frames in 172 too fast.
+
+What no hold can reach is the game's work before a piece's first read and after its last, and work it does while
+the drive is reading. The log says how much of the first two there is.
 
 After each load the log has a line like
 
     Podrace: load of 517 reads, 517 direct: 2100 ms in the drive, 70 between, 12 held, 3 late, 0 owed, a read 6 us to start and 30 to end, a turn 18 us
 
 with the time reads were held, the time they went late and how much of that was never made up, the kernel's cost
-before and after the drive, and how long the main loop takes to go round. The test is `load-times.py verify` in
+before and after the drive, and how long the main loop takes to go round. Then one for each stretch the game's
+loader was busy in, which is a piece in Podrace's load check:
+
+    Podrace: busy 2870 ms, 4 before its 1025 reads and 12 after: 2300 ms in the drive, 520 between, 250 held, pauses 610 300 90 20 3 2, the long ones 340 ms
+
+The six counts are the pauses between reads under 50 us, 200 us, 1 ms, 10 ms and 100 ms, and the longer ones. The
+kernel sees the loader start and stop up to a frame late. The test is `load-times.py verify` in
 Podrace, which compares a recording with ones `podrace.dol` made on the same Wii.
 
 ## Building

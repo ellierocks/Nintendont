@@ -41,6 +41,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "usbstorage.h"
 
 #include "ff_utf8.h"
+#include "Podrace.h"
 static u8 DummyBuffer[0x1000] __attribute__((aligned(32)));
 extern u32 s_cnt;
 
@@ -758,6 +759,7 @@ void DIUpdateRegisters( void )
 							ReadSegaBoot(Buffer, Offset, Length);
 						else
 						{
+							PodraceReadSeen();
 							DiscReadAsync(Buffer, Offset, Length, 0);
 							ReadSpeed_Start();
 						}

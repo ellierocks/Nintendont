@@ -11,7 +11,7 @@ ifeq ($(strip $(DEVKITARM)),)
 $(error "Please set DEVKITARM in your environment. export DEVKITARM=<path to>devkitARM")
 endif
 
-SUBPROJECTS := multidol kernel/asm resetstub \
+SUBPROJECTS := multidol kernel/asm resetstub podrace \
 	fatfs/libfat-arm.a fatfs/libfat-ppc.a \
 	codehandler kernel kernelboot \
 	loader/source/ppc/PADReadGC loader/source/ppc/IOSInterface loader
@@ -80,7 +80,13 @@ kernelboot:
 	@echo " "
 	$(MAKE) -C kernelboot
 
-loader: multidol resetstub fatfs/libfat-ppc.a kernel kernelboot loader/source/ppc/PADReadGC loader/source/ppc/IOSInterface
+podrace:
+	@echo " "
+	@echo "Building the Podrace recorder"
+	@echo " "
+	$(MAKE) -C podrace
+
+loader: multidol resetstub podrace fatfs/libfat-ppc.a kernel kernelboot loader/source/ppc/PADReadGC loader/source/ppc/IOSInterface
 	@echo " "
 	@echo "Building Nintendont loader"
 	@echo " "
@@ -93,6 +99,7 @@ clean:
 	$(MAKE) -C multidol clean
 	$(MAKE) -C kernel/asm clean
 	$(MAKE) -C resetstub clean
+	$(MAKE) -C podrace clean
 	$(MAKE) -C fatfs -f Makefile.arm clean
 	$(MAKE) -C fatfs -f Makefile.ppc clean
 	$(MAKE) -C codehandler clean

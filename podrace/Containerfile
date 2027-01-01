@@ -1,0 +1,23 @@
+# The compilers Nintendont has to be built with (see README.md, Compiling). devkitPro only serves its
+# newest packages, so these come from an archive of the old ones, checked against the sizes and hashes
+# here. The base image gives the tools that don't depend on the version: elf2dol, bin2s and raw2c.
+FROM docker.io/devkitpro/devkitppc@sha256:04bab308c032848c1ca5a09c02b4aaa4d505efd7996aab05b9a4eb15231b2868
+ARG ARCHIVE=https://wii.leseratte10.de/devkitPro
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends build-essential ca-certificates curl unzip xz-utils zip \
+ && rm -rf /var/lib/apt/lists/*
+RUN set -eu; cd /tmp; \
+    get() { curl -fsSL -A curl -o "$2" "$ARCHIVE/$1/$2" && echo "$3  $2" | sha256sum -c -; }; \
+    get 'devkitARM/r53%20%282019-06%29' devkitARM-r53-1-linux.pkg.tar.xz \
+        140d217a747c21a46236a6675b2592b54397e53c56dd8aa91aaf73bd19fa9599; \
+    get devkitPPC/r35 devkitPPC-r35-1-linux.pkg.tar.xz \
+        2916d431913b00d93dd0570d2d650cb1ec13e75422933e0f5726528d6a181658; \
+    get devkitPPC/devkitppc-rules devkitppc-rules-1.0.0-1-any.pkg.tar.xz \
+        fdc82b4bd8482abde042f0a63550599a7d9fee27484716e6d3701c95b51a3df6; \
+    get 'libogc/libogc_1.8.23%20%282019-10-02%29' libogc-1.8.23-1-any.pkg.tar.xz \
+        e5b61a2e7589ab95e321cae30bbf1511fbe4729f3120e782201eebf8514c6707; \
+    rm -rf /opt/devkitpro/devkitPPC /opt/devkitpro/devkitARM /opt/devkitpro/libogc /opt/devkitpro/portlibs; \
+    for package in *.pkg.tar.xz; do tar -xJf "$package" -C / opt; done; \
+    rm *.pkg.tar.xz
+ENV DEVKITPRO=/opt/devkitpro DEVKITPPC=/opt/devkitpro/devkitPPC DEVKITARM=/opt/devkitpro/devkitARM
+WORKDIR /work

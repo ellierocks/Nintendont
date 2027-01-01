@@ -46,6 +46,7 @@ typedef struct FuncPatterns
 void PatchB( u32 dst, u32 src );
 void PatchBL( u32 dst, u32 src );
 u32 PatchCopy(const u8 *PatchPtr, const u32 PatchSize);
+void PatchJmpToMEM2( u32 dst, u32 src );
 s32 PatchFunc( char *ptr );
 void PatchFuncInterface( char *dst, u32 Length );
 void PatchPatchBuffer(char *dst);

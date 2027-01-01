@@ -42,6 +42,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "usbstorage.h"
 #include "SDI.h"
 #include "ff_utf8.h"
+#include "Podrace.h"
 
 //#define USE_OSREPORTDM 1
 
@@ -256,6 +257,7 @@ int _main( int argc, char *argv[] )
 	StreamInit();
 
 	PatchInit();
+	PodraceInit();
 
 	SOCKInit();
 //Tell PPC side we are ready!
@@ -370,9 +372,13 @@ int _main( int argc, char *argv[] )
 		if(DI_IRQ == true)
 		{
 			if(DiscCheckAsync())
+			{
 				DIInterrupt();
+				if(DI_IRQ == false)
+					PodraceReadEnded();
+			}
 			else if(!bbaEmuWanted)
-				udelay(200); //let the driver load data
+				udelay(20); //let the driver load data. Podrace: 200 made every read end 0.1 ms later
 		}
 		else if(SaveCard == true) /* DI IRQ indicates we might read async, so dont write at the same time */
 		{
@@ -452,6 +458,7 @@ int _main( int argc, char *argv[] )
 		}
 		StreamUpdateRegisters();
 		CheckOSReport();
+		PodraceUpdate();
 		if(GCNCard_CheckChanges())
 		{
 			Now = read32(HW_TIMER);
@@ -509,6 +516,7 @@ int _main( int argc, char *argv[] )
 		if(reset_status == 0x7DEA || (read32(HW_GPIO_IN) & GPIO_POWER))
 		{
 			DIFinishAsync();
+			PodraceClose();
 			#ifdef PATCHALL
 			BTE_Shutdown();
 			#endif
@@ -534,6 +542,7 @@ int _main( int argc, char *argv[] )
 		#endif
 		cc_ahbMemFlush(1);
 	}
+	PodraceClose();
 	HIDClose();
 	IOS_Close(DI_Handle); //close game
 	thread_cancel(DI_Thread, 0);

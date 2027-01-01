@@ -1,0 +1,31 @@
+name: Podrace for Wii
+
+on:
+  push:
+    branches: [podrace]
+  pull_request:
+    branches: [podrace]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build the app
+        run: podrace/build.sh "$RUNNER_TEMP/card"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: podrace-wii
+          path: ${{ runner.temp }}/card
+          if-no-files-found: error

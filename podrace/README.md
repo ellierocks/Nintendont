@@ -36,6 +36,11 @@ the SD card.
   are on to `podrace/wii.gct` for Nintendont's code handler, which runs them after each controller read and thread
   wake, not once a frame as Dolphin does. The recording has them too: its header's `code_sectors` and `code_bytes`,
   and after the saves a `codes.ini` with only those codes, as Podrace writes one for a run.
+- **Input delay.** Off, the game is as on the disc: it waits for the screen's retrace before it copies a finished
+  frame to the picture the screen shows. On, it copies at once and waits afterwards (`EARLY_COPY` in the header), so
+  a press shows up to a frame sooner. It is Podrace's own V-sync move (`Data/Sys/Orca/GL5E4F.patches`, and
+  `LSW1.md`, "Input latency"). In Podrace the emulator shows a frame whole; on a real screen the copy lands in the
+  middle of a picture being shown, so it can tear. The log's "changes made" has 80 when it went in.
 - **Disc reads.** Straight to the game, or through Nintendont's read thread (`SLOW_READS` in the header).
 - **Log for troubleshooting.** `ndebug.log` at the root of the SD card. Nintendont writes some hundreds of lines
   each time the game starts or resets, which takes a few seconds.
